@@ -455,13 +455,32 @@
             <p>
                 元件料号 <input type="text" name="componentCode" size="16" placeholder="如 U1-BT5-SOC"/>
                 批次 <input type="text" name="lotId" size="14" placeholder="LOT-261020-01"/>
-                数量 <input type="text" name="qty" size="6" value="1"/>
+                数量 <input type="text" name="qty" id="issueQty" size="6" value="1"/><#-- 按重量计量的料：点「称」连蓝牙秤，稳定后把克数填进这一格（Step 318） --><button
+                        type="button" class="secondary" data-weigh-target="issueQty"
+                        title="用蓝牙称重：读数稳定 1.5 秒后把克数填进数量">称</button>
                 位号 <input type="text" name="designators" size="12" placeholder="可选"/>
                 <input type="submit" value="发料"/>
             </p>
         </form>
         <p class="hint">批次在「<a href="/mfg/control/materials">物料批次</a>」页登记（料号 + 供应商批号 + 数量）。</p>
+        <p class="hint" id="issueWeighHint" data-weigh-hint="1">
+            <span id="issueWeighText">按重量计量的料，点「称」用蓝牙秤读重量：读数稳定 1.5 秒后才采用，
+            把克数填进上面的数量（还是草稿，点「发料」才写进工单）。需要 Chrome / Edge，地址是
+            <code>http://localhost:端口</code>。</span>
+            <button type="button" class="secondary" id="issueWeighAll" data-weigh-all="1" hidden>列出全部蓝牙设备</button>
+        </p>
     </fieldset>
+    <#-- 称重（Step 318）：发料时按重量计量。按钮的接线全在 js/scale.js 的 weighButtons() 里 -->
+    <script src="/mfg/js/bleprobe.js?v=3"></script>
+    <script src="/mfg/js/scale.js?v=3"></script>
+    <script>
+    (function () {
+        var scale = window.mfgScale;
+        if (!scale) { return; }
+        scale.weighButtons({ hint: 'issueWeighHint', text: 'issueWeighText', all: 'issueWeighAll',
+            done: '点「发料」才写进工单' });
+    }());
+    </script>
 
     <h2>外协收发（快递）</h2>
     <#if shipments?has_content>

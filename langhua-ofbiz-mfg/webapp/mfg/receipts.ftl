@@ -123,113 +123,15 @@
          按钮是服务端渲染的、列表块还会被 fetch 换掉，所以监听挂在 document 上；脚本放在这里
          （列表一渲染就带上），不要放到页尾那段只有详情页才渲染的脚本后面。 -->
     <#-- 静态 js 要带版本号：浏览器会缓存它，改了文件不加 v 就还是跑旧脚本（改一次加一） -->
-    <script src="/mfg/js/bleprobe.js?v=2"></script>
-    <script src="/mfg/js/scale.js?v=2"></script>
+    <script src="/mfg/js/bleprobe.js?v=3"></script>
+    <script src="/mfg/js/scale.js?v=3"></script>
     <script>
     (function () {
         var scale = window.mfgScale;
         if (!scale) { return; }
-        var hint = document.getElementById('weighHint');
-        var hintText = document.getElementById('weighText');
-        var allButton = document.getElementById('weighAll');
-        var session = null;
-        var activeButton = null;
-        var pendingInput = null;
-        var pendingButton = null;
-
-        function say(text, style) {
-            if (!hint) { return; }
-            hint.className = style || 'hint';
-            if (hintText) {
-                hintText.textContent = text;
-            } else {
-                hint.textContent = text;
-            }
-        }
-
-        function offerAll(show) {
-            if (allButton) {
-                allButton.hidden = !show;
-            }
-        }
-
-        function stop() {
-            if (session) {
-                session.stop();
-                session = null;
-            }
-            if (activeButton) {
-                activeButton.disabled = false;
-                activeButton = null;
-            }
-        }
-
-        /* 0.1 g 精度的秤：照它自己的分辨率写，不要自己再加位 */
-        function gramsText(grams) {
-            return (Math.round(grams * 10) / 10).toFixed(1);
-        }
-
-        /** 开始称一次：prefix 为空 = 列出全部蓝牙设备（名字没命中时的退路）。 */
-        function start(input, button, prefix) {
-            activeButton = button;
-            pendingInput = input;
-            pendingButton = button;
-            if (button) {
-                button.disabled = true;
-            }
-            say(prefix
-                ? '正在查找 ' + prefix + ' 开头的蓝牙设备…（浏览器会弹出设备列表）'
-                : '正在打开系统的蓝牙设备列表…（自己选那台秤）');
-            scale.weigh({
-                namePrefix: prefix,
-                onLog: function (line) { say(line); },
-                onValue: function (grams, state) {
-                    say(state.stable
-                        ? '读数 ' + gramsText(grams) + ' g，稳定 ✓ 正在写入'
-                        : '读数 ' + gramsText(grams) + ' g（正在变化，等它稳…）');
-                },
-                onStable: function (grams, state, reading) {
-                    input.value = gramsText(grams);
-                    /* 秤切到盎司时，秤上显示的不是这个数——写清换算，免得以为填错了 */
-                    var shown = reading && reading.shownUnit === 'oz'
-                        ? '（秤上显示 ' + reading.shownValue + ' oz）' : '';
-                    say('已填入 ' + gramsText(grams) + ' g' + shown + '，点这一行的「保存」才写进单据', 'ok');
-                    offerAll(false);
-                    stop();
-                }
-            }).catch(function (error) {
-                say((error && error.message) || String(error), 'error');
-                /* 名字过滤没命中：「requestDevice 要求用户手势」所以不能自己重试，给一个按钮让人另点一次 */
-                offerAll(!!(error && error.notFound));
-                stop();
-            });
-        }
-
-        document.addEventListener('click', function (event) {
-            var all = event.target && event.target.closest ? event.target.closest('[data-weigh-all]') : null;
-            if (!all) { return; }
-            event.preventDefault();
-            if (!pendingInput) { return; }
-            offerAll(false);
-            start(pendingInput, pendingButton, null);
-        });
-
-        document.addEventListener('click', function (event) {
-            var button = event.target && event.target.closest ? event.target.closest('[data-weigh]') : null;
-            if (!button) { return; }
-            event.preventDefault();
-            if (activeButton) {
-                stop();
-                return;
-            }
-            var formId = button.getAttribute('data-weigh');
-            var input = document.querySelector('input[name="qty"][form="' + formId + '"]');
-            if (!input) {
-                say('这一行的数量框找不到了，刷新一次页面再试', 'error');
-                return;
-            }
-            start(input, button, scale.namePrefix);
-        });
+        /* 按钮的接线（含“名字没命中时列出全部设备”的退路）都在 js/scale.js 里，见 weighButtons() */
+        scale.weighButtons({ hint: 'weighHint', text: 'weighText', all: 'weighAll',
+            done: '点这一行的「保存」才写进单据' });
     }());
     </script>
     <#-- the forms the cells of a line are bound to; a form may not sit inside a table -->

@@ -907,6 +907,25 @@ OFBiz **硬件组装生产管理**插件（产品/BOM/工艺 → 工单 → 报�
       `check-scale-page.ps1` 里那条「驱动已加载」原来精确匹配 `src="/mfg/js/bleprobe.js"`，
       加版本号后会红——已改成匹配前缀 + 必须有 `?v=`。
     - 三帧解码（单测钉住）：`7.45 oz = 211.204 g`、`516.7 g`、`-18.2 oz = -515.961 g`，`checksumOk` 都是 true。
+  - **Step 318：称重接到出库侧（工单「登记发料」），按钮接线收进 `js/scale.js`**（用户要「出库侧也加上」）：
+    - 工单详情页的**登记发料**表单里，数量框有了 id（`#issueQty`），右边一个「称」按钮
+      （`data-weigh-target="issueQty"`），下面一行提示 `#issueWeighHint`（`data-weigh-hint="1"`）+ 退路按钮
+      `#issueWeighAll`。采用后提示写「点「发料」才写进工单」。
+    - **接线不再写在模板里**：`js/scale.js` 多了 `weighButtons({hint, text, all, done})`，它把点击委托挂在
+      document 上（列表块会被 fetch 换掉）、管状态行、管“名字没命中 → 列出全部设备”、采用后断开蓝牙。
+      模板只要一行 `scale.weighButtons({ hint: '…', text: '…', all: '…', done: '点…才写进…' });`。
+      **两个属性任选**：`data-weigh-target="<输入框 id>"`（输入框在同一张表单里，发料就这样）或
+      `data-weigh="<表单 id>"`（输入框在表单外，靠 `form="…"` 绑过去，到货单行是这样）。
+    - 顺手修的老问题：模板里原来那个 `session` 变量**从来没赋过值**，所以采用之后蓝牙链一直开着——现在
+      `weigh()` 的 promise 一 resolve 就存进 `active`，`stop()` 会 `session.stop()`；已经采用/取消时才 resolve
+      的，立刻断开。
+    - `check-scale-page.ps1` **42 项**（测试实例；从 `/mfg/control/main` 抓第一个 `workOrderId` 再验那页，
+      开发库清过数据所以那里只跑前面的 38 项并写一行 `info: no work order on this instance, skipped …`）。
+    - 三套实例已发版；浏览器实测（测试实例）：发料数量填 `211.2`（喂的是 7.45 oz 帧）、提示
+      「已填入 211.2 g（秤上显示 7.45 oz），点「发料」才写进工单」；到货单那行仍是 `516.7`（克帧）。
+    - **出库单（/mfg/control/outbound）没有可编辑的数量**（领多少由「这一版需求 − 已出库」算出来），
+      所以那一页没有可称的地方；库存「手工登一笔」（`stockMoves`）与出货单（`delivery`）也可以照这一行接，
+      等用户说要不要。
 
 
 ## 测试与巡检

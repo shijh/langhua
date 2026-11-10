@@ -141,8 +141,154 @@
         });
     }
 
+    /** 0.1 g 精度的秤：照它自己的分辨率写，不要自己再加位。 */
+    function gramsText(grams) {
+        return (Math.round(grams * 10) / 10).toFixed(1);
+    }
+
+    /**
+     * 把页面上所有「称」按钮接起来。按钮可能长在会被整块换掉的列表里，所以监听挂在 document 上。
+     *
+     * 按钮上用哪个属性说明「称出来的数填到哪儿」：
+     *   `data-weigh-target="<输入框的 id>"`  —— 输入框就在同一张表单里
+     *   `data-weigh="<表单的 id>"`           —— 输入框在这张表单之外（靠 form="…" 绑过去，到货单行就是这样）
+     *
+     * @param {Object} options `hint` 状态行的 id、`text` 状态文字那个 span 的 id、
+     *                         `all`「列出全部蓝牙设备」那个按钮的 id（可空）、
+     *                         `done` 采用之后那句提示（写清点哪个按钮才真的存进去）
+     * @return {Object} `{stop, say}`：`stop()` 断开正在进行的这一次，`say()` 写状态行
+     */
+    function weighButtons(options) {
+        var opts = options || {};
+        var done = opts.done || '确认后提交才写进单据';
+        var hint = opts.hint ? document.getElementById(opts.hint) : null;
+        var text = opts.text ? document.getElementById(opts.text) : null;
+        var allButton = opts.all ? document.getElementById(opts.all) : null;
+        var active = null;
+        var abandoned = false;
+        var activeButton = null;
+        var pendingInput = null;
+        var pendingButton = null;
+
+        function say(line, style) {
+            if (hint) {
+                hint.className = style || 'hint';
+            }
+            if (text) {
+                text.textContent = line;
+            }
+        }
+
+        function offerAll(show) {
+            if (allButton) {
+                allButton.hidden = !show;
+            }
+        }
+
+        function stop() {
+            abandoned = true;
+            if (active) {
+                active.stop();
+                active = null;
+            }
+            if (activeButton) {
+                activeButton.disabled = false;
+                activeButton = null;
+            }
+        }
+
+        function inputOf(button) {
+            var target = button.getAttribute('data-weigh-target');
+            if (target) {
+                return document.getElementById(target);
+            }
+            var formId = button.getAttribute('data-weigh');
+            return formId ? document.querySelector('input[name="qty"][form="' + formId + '"]') : null;
+        }
+
+        /** 开始称一次：prefix 为空 = 列出全部蓝牙设备（名字没命中时的退路）。 */
+        function start(input, button, prefix) {
+            abandoned = false;
+            activeButton = button;
+            pendingInput = input;
+            pendingButton = button;
+            if (button) {
+                button.disabled = true;
+            }
+            say(prefix
+                ? '正在查找 ' + prefix + ' 开头的蓝牙设备…（浏览器会弹出设备列表）'
+                : '正在打开系统的蓝牙设备列表…（自己选那台秤）');
+            weigh({
+                namePrefix: prefix,
+                onLog: function (line) { say(line); },
+                onValue: function (grams, state) {
+                    say(state.stable
+                        ? '读数 ' + gramsText(grams) + ' g，稳定 ✓ 正在写入'
+                        : '读数 ' + gramsText(grams) + ' g（正在变化，等它稳…）');
+                },
+                onStable: function (grams, state, reading) {
+                    input.value = gramsText(grams);
+                    /* 秤切到盎司时，秤上显示的不是这个数——写清换算，免得以为填错了 */
+                    var shown = reading && reading.shownUnit === 'oz'
+                        ? '（秤上显示 ' + reading.shownValue + ' oz）' : '';
+                    say('已填入 ' + gramsText(grams) + ' g' + shown + '，' + done, 'ok');
+                    offerAll(false);
+                    stop();
+                }
+            }).then(function (session) {
+                /* 已经采用或取消了就立刻断开，别把蓝牙链留着 */
+                if (abandoned) {
+                    session.stop();
+                    return;
+                }
+                active = session;
+            }).catch(function (error) {
+                say((error && error.message) || String(error), 'error');
+                /* 名字过滤没命中：requestDevice 要求用户手势，不能自己重试，给一个按钮让人另点一次 */
+                offerAll(!!(error && error.notFound));
+                stop();
+            });
+        }
+
+        document.addEventListener('click', function (event) {
+            var closest = event.target && event.target.closest;
+            if (!closest) {
+                return;
+            }
+            var all = closest.call(event.target, '[data-weigh-all]');
+            if (all) {
+                event.preventDefault();
+                if (!pendingInput) {
+                    return;
+                }
+                offerAll(false);
+                start(pendingInput, pendingButton, null);
+                return;
+            }
+            var button = closest.call(event.target, '[data-weigh], [data-weigh-target]');
+            if (!button) {
+                return;
+            }
+            event.preventDefault();
+            if (activeButton) {
+                stop();
+                return;
+            }
+            var input = inputOf(button);
+            if (!input) {
+                say('这一格的输入框找不到了，刷新一次页面再试', 'error');
+                return;
+            }
+            start(input, button, NAME_PREFIX);
+        });
+
+        return { stop: stop, say: say };
+    }
+
     root.mfgScale = {
         weigh: weigh,
+        weighButtons: weighButtons,
+        gramsText: gramsText,
         namePrefix: NAME_PREFIX,
         supported: lib.supported,
         whyNotSupported: lib.whyNotSupported,
