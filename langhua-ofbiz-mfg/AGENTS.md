@@ -780,6 +780,22 @@ OFBiz **硬件组装生产管理**插件（产品/BOM/工艺 → 工单 → 报�
     - 单测改成克口径（`a desktop scale weight is shown in grams at both resolutions`：1234 → 123.4 g，
       50000 = 5 kg 也装得进两个字节）；`check-scale-page.ps1` **27 项 27/0**（多「对照框」「变绿的行」两项），
       dev 与 test 都跑过。
+  - **Step 311：秤还能切盎司（产品图：小白秤/烘焙营养秤，蓝牙款，Max. 5000 g / d = 0.1 g，多单位转换）**：
+    用户指出「除了克做单位，还有个盎司」。秤切到 oz 时显示值变，所以表格要同时给盎司口径，
+    而且**要能判断协议是“一直推克”还是“跟着当前单位推”**。
+    - `byteWindows` 每行多给 `littleHundredthOz` / `bigHundredthOz`（原值 ÷ 100 = 盎司）；
+      表头换成「小端 / 按 0.1g（克） / 按 0.01oz（盎司） / 变化」，去掉大端两列（对这个用途是噪声）。
+      5 kg = 176.37 oz → 按 0.01 oz 是 17637，同样装得进两个字节。
+    - **对照框旁边加了单位下拉**（`#bleUnit`，`data-ble-unit`，克 / 盎司）。匹配规则：
+      克 → `|little/10 − 值| ≤ 0.05` 或 `|little − 值| ≤ 0.5`；盎司 → `|little/100 − 值| ≤ 0.005`
+      或**按克推送再换算**（`gramsToOunces(little/10)`，容差 0.02 oz）。两条都写，是因为两种实现都见过。
+    - `lib.ounceGrams`（28.349523125）/ `gramsToOunces` / `ouncesToGrams` 放驱动里，页面与单测共用。
+    - 页面提示写明**判据**：先切回克测一遍、再切盎司测同一件东西；两遍 ★ 都对得上 = 协议就是个整数
+      （不随单位变）；只对盎司那遍 = 秤按当前单位推送。
+    - **顺手加的护栏**：单位下拉是后加的，若模板缓存里没有它，`unitBox` 会是 null、`addEventListener`
+      把整段脚本带崩（`mfgScaleFeed` 也就没了，看着像“页面没更新”）。现在 `if (unitBox) { … }`。
+    - 单测 18 项（新增 `an ounce reading is shown too`：17637 → 176.37 oz、5000 g ↔ 176.37 oz 互算）；
+      `check-scale-page.ps1` **28 项 28/0**（多「单位下拉」一项），dev 与 test 都跑过。
 
 
 ## 测试与巡检

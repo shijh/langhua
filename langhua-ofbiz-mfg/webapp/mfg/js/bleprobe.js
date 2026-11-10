@@ -193,6 +193,17 @@
         return Math.round(value * 1000) / 1000;
     }
 
+    /** 1 盎司 = 28.349523125 克（国际常衡盎司，厨秤用的就是它）。 */
+    var OUNCE_GRAMS = 28.349523125;
+
+    function gramsToOunces(grams) {
+        return grams / OUNCE_GRAMS;
+    }
+
+    function ouncesToGrams(ounces) {
+        return ounces * OUNCE_GRAMS;
+    }
+
     /**
      * 标准体重秤的测量帧（0x2A9D）。
      *
@@ -313,16 +324,17 @@
     /**
      * 把一包字节按**两字节窗口**解读一遍。
      *
-     * 为什么：厂商自定义的秤几乎都把重量放在相邻两个字节里，但小端 / 大端、0.1 g / 1 g / 10 g
+     * 为什么：厂商自定义的秤几乎都把重量放在相邻两个字节里，但小端 / 大端、0.1 g / 1 g / 0.01 oz
      * 各种写法都有。与其猜，不如把每个窗口的几种算法都算出来——**放上一个已知重量的东西，
      * 哪一行的数与秤上显示的对得上，那两个字节就是重量**，单位看它落在哪一列。
      *
      * 5 kg / 0.1 g 的桌面秤：0.1 g 为一个单位时最大 50000，正好是两个字节（0..65535）装得下，
-     * 所以最有可能的是「0.1 g」那一列。
+     * 所以最有可能的是「按 0.1 g」那一列；秤切到盎司时（176.37 oz）按 0.01 oz 是 17637，同样装得下。
      *
      * @param {Array} bytes 这一包的字节
      * @param {Array} previous 上一包（用来标出哪两个字节变了），可空
-     * @return {Array} 每行 `{offset, raw, little, littleTenthGrams, big, bigTenthGrams, changed}`
+     * @return {Array} 每行 `{offset, raw, little, littleTenthGrams, littleHundredthOz, big,
+     *                 bigTenthGrams, bigHundredthOz, changed}`
      */
     function byteWindows(bytes, previous) {
         var rows = [];
@@ -340,10 +352,13 @@
                 offset: i + '-' + (i + 1),
                 raw: twoHex(low) + ' ' + twoHex(high),
                 little: little,
-                /* 0.1 g 是一个单位时除以 10 得克；1 g 是一个单位时原值就是克（那一列直接用小端整数） */
+                /* 0.1 g 是一个单位时除以 10 得克；1 g 是一个单位时原值就是克（小端那一列） */
                 littleTenthGrams: little / 10,
+                /* 0.01 oz 是一个单位时除以 100 得盎司 */
+                littleHundredthOz: little / 100,
                 big: big,
                 bigTenthGrams: big / 10,
+                bigHundredthOz: big / 100,
                 changed: sameLength && ((previous[i] & 0xFF) !== low || (previous[i + 1] & 0xFF) !== high)
             });
         }
@@ -583,6 +598,9 @@
         parseReading: parseReading,
         parseHexInput: parseHexInput,
         byteWindows: byteWindows,
+        ounceGrams: OUNCE_GRAMS,
+        gramsToOunces: gramsToOunces,
+        ouncesToGrams: ouncesToGrams,
         sleep: sleep
     };
 }(typeof window !== 'undefined' ? window : this));

@@ -491,6 +491,18 @@
 			"type": "shell",
 			"command": "cmd /c \"C:\\Users\\shi.jinghai-honor\\AppData\\Local\\Temp\\jup\\deploy-test.bat\"",
 			"group": "none"
+		},
+		{
+			"label": "deploy-test-311",
+			"type": "shell",
+			"command": "cmd /c \"C:\\Users\\shi.jinghai-honor\\AppData\\Local\\Temp\\jup\\deploy-test.bat\"",
+			"group": "none"
+		},
+		{
+			"label": "deploy-test-311b",
+			"type": "shell",
+			"command": "cmd /c \"C:\\Users\\shi.jinghai-honor\\AppData\\Local\\Temp\\jup\\deploy-test.bat\"",
+			"group": "none"
 		}
 	]
 }

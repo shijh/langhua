@@ -57,16 +57,21 @@
     <p>
         对照：秤上显示
         <input type="number" id="bleTarget" step="0.1" min="0" size="8" placeholder="例如 123.4" data-ble-target="1"/>
-        克
+        <select id="bleUnit" data-ble-unit="1">
+            <option value="g" selected>克（g）</option>
+            <option value="oz">盎司（oz）</option>
+        </select>
         <span class="hint">（填上它，表里对得上的那一行会打 ★——那就是重量所在的字节与单位）</span>
     </p>
     <div id="bleWindows" class="ble-windows" data-ble-windows="1"></div>
     <p class="hint">
-        这张表把每一包都按<b>两字节窗口</b>算了一遍：
+        这张表把每一包都按<b>两字节窗口</b>算了一遍（小端）：
         「小端」是把两字节当整数读（若协议按 1 g 算，这个数就是克），
-        「按 0.1g（克）」是把每个单位当 0.1 g（5 kg / 0.1 g 的秤最常见的就是这一种，最大 50000）；
-        「变化」列在涨的行才是活的。
-        做法：放一件已知重量的东西上去（砝码、一瓶水），等它稳定，把秤上显示的克数填到上面那一格。
+        「按 0.1g（克）」是把每个单位当 0.1 g（5 kg / 0.1 g 的秤最常见的就是这一种，最大 50000），
+        「按 0.01oz」是秤切到盎司时的写法（5 kg = 176.37 oz → 17637）。
+        做法：<b>先在秤上切回克</b>，放一件已知重量的东西上去，等它稳定，把克数填到上面那一格；
+        再把秤切到盎司、把同一件东西的盎司数填进去（单位选「盎司」）。两遍 ★ 都对得上，
+        说明协议就是个整数（克时不随单位变）；只对盎司那遍，说明秤是按当前单位推送的。
     </p>
     <p>
         发一条命令（可选）：
@@ -108,6 +113,7 @@
         var bytesLine = document.getElementById('bleBytes');
         var windowsBox = document.getElementById('bleWindows');
         var targetBox = document.getElementById('bleTarget');
+        var unitBox = document.getElementById('bleUnit');
         var copyButton = document.getElementById('bleCopy');
         var clearButton = document.getElementById('bleClear');
         if (!lib || !box) { return; }
@@ -119,6 +125,8 @@
         var previousPacket = null;
         var lastRows = [];
         var targetGrams = 0;
+        var targetValue = 0;
+        var targetUnit = 'g';
 
         function stamp() {
             var now = new Date();
@@ -306,12 +314,17 @@
             drawWindows();
         };
 
-        /* 秤上显示多少克就填多少：对得上的那一行打 ★——这就是“哪两个字节、什么单位”的答案 */
+        /* 秤上显示多少（克或盎司）就填多少：对得上的那一行打 ★——这就是“哪两个字节、什么单位”的答案 */
         function matchesTarget(row) {
-            if (!(targetGrams > 0)) { return false; }
-            return Math.abs(row.littleTenthGrams - targetGrams) <= 0.05
-                || Math.abs(row.little - targetGrams) <= 0.5
-                || Math.abs(row.bigTenthGrams - targetGrams) <= 0.05;
+            if (!(targetValue > 0)) { return false; }
+            if (targetUnit === 'oz') {
+                /* 秤按盎司推送（0.01 oz 为单位）*/
+                if (Math.abs(row.littleHundredthOz - targetValue) <= 0.005) { return true; }
+                /* 或者协议一直推克，只是显示器换成盎司 */
+                return Math.abs(lib.gramsToOunces(row.littleTenthGrams) - targetValue) <= 0.02;
+            }
+            if (Math.abs(row.littleTenthGrams - targetValue) <= 0.05) { return true; }
+            return Math.abs(row.little - targetValue) <= 0.5;
         }
 
         function drawWindows() {
@@ -319,7 +332,7 @@
             if (!lastRows.length) { return; }
             var table = el('table', 'inner');
             var head = el('tr');
-            ['位置', '原始', '小端', '按 0.1g（克）', '大端', '大端按 0.1g（克）', '变化']
+            ['位置', '原始', '小端', '按 0.1g（克）', '按 0.01oz（盎司）', '变化']
                 .forEach(function (title) {
                     var th = el('th');
                     th.textContent = title;
@@ -347,8 +360,7 @@
                 cell(row.raw, 'num nowrap');
                 cell(String(row.little), 'num');
                 cell(row.littleTenthGrams.toFixed(1), 'num');
-                cell(String(row.big), 'num');
-                cell(row.bigTenthGrams.toFixed(1), 'num');
+                cell(row.littleHundredthOz.toFixed(2), 'num');
                 cell((count ? String(count) : '—') + (matched ? ' ★' : ''), 'num');
                 table.appendChild(line);
             });
@@ -417,9 +429,21 @@
 
         targetBox.addEventListener('input', function () {
             var value = parseFloat(targetBox.value);
-            targetGrams = isFinite(value) ? value : 0;
+            targetValue = isFinite(value) ? value : 0;
+            targetGrams = targetUnit === 'oz' ? lib.ouncesToGrams(targetValue) : targetValue;
             drawWindows();
         });
+
+        /* 单位下拉是后来加的：老页面（模板缓存）里没有它时也不能把整段脚本带崩 */
+        if (unitBox) {
+            unitBox.addEventListener('change', function () {
+                targetUnit = unitBox.value === 'oz' ? 'oz' : 'g';
+                var value = parseFloat(targetBox.value);
+                targetValue = isFinite(value) ? value : 0;
+                targetGrams = targetUnit === 'oz' ? lib.ouncesToGrams(targetValue) : targetValue;
+                drawWindows();
+            });
+        }
 
         sendButton.addEventListener('click', function () {
             var index = charSelect.value;
