@@ -48,6 +48,7 @@
     <legend>第 3 步　它推什么</legend>
     <p>
         当前读数：<b id="bleReading" class="ble-reading" data-ble-reading="">—</b>
+        <span id="bleStable" class="hint" data-ble-stable=""></span>
     </p>
     <p class="hint" id="bleSource" data-ble-source="">
         认得出的协议会直接显示读数：标准体重秤（0x181D）按规范算成 kg；你这台桌面秤（<code>c7</code> 开头的
@@ -117,12 +118,15 @@
         var targetBox = document.getElementById('bleTarget');
         var unitBox = document.getElementById('bleUnit');
         var verdictLine = document.getElementById('bleVerdict');
+        var stableLine = document.getElementById('bleStable');
         var copyButton = document.getElementById('bleCopy');
         var clearButton = document.getElementById('bleClear');
         if (!lib || !box) { return; }
 
         var probe = new lib.Probe(log);
         var writable = [];
+        /* 稳定判定：称重入账要求 1.5 秒内波动 ≤ 0.2 g（与 js/scale.js 同一套判据） */
+        var watcher = new lib.StableWatcher(1500, 0.2);
         /* 每两个字节一组的变化次数：有东西放上去以后只有重量那两组会一直涨 */
         var changedCount = {};
         var previousPacket = null;
@@ -164,6 +168,15 @@
             reading.setAttribute('data-ble-reading', text);
             source.textContent = found.source + (found.detail ? '　' + found.detail : '');
             log('≈ 读数 ' + text + '　' + found.source);
+            if (found.unit !== 'g' || String(found.source).indexOf('0xc7') < 0 || !stableLine) {
+                return;
+            }
+            var state = watcher.feed(Math.abs(found.value));
+            stableLine.setAttribute('data-ble-stable', state.stable ? 'Y' : 'N');
+            stableLine.className = state.stable ? 'ok' : 'hint';
+            stableLine.textContent = state.stable
+                ? '稳定 ✓（1.5 秒内波动 ' + state.spread.toFixed(1) + ' g，可采用）'
+                : '正在变化（最近 ' + state.count + ' 包，波动 ' + state.spread.toFixed(1) + ' g）';
         }
 
         /* GATT 树：服务一行，下面一张小表列特征值与属性 */
@@ -443,6 +456,11 @@
             changedCount = {};
             previousPacket = null;
             lastRows = [];
+            watcher.reset();
+            if (stableLine) {
+                stableLine.textContent = '';
+                stableLine.removeAttribute('data-ble-stable');
+            }
             if (verdictLine) {
                 verdictLine.textContent = '';
                 verdictLine.removeAttribute('data-ble-verdict');

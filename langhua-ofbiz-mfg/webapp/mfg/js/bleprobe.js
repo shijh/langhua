@@ -457,6 +457,63 @@
         return rows;
     }
 
+    /**
+     * 稳定判定：最近 `windowMs` 里的读数都落在 `tolerance` 以内，才算「稳定」。
+     *
+     * 为什么要有它：秤每秒推一包，东西刚放上去时会跳几下（±几克）。称重入库不能把跳动的数写进单据，
+     * 所以要求**连续 1.5 秒不跳**（且这个窗口真的被覆盖到）才采用。
+     *
+     * @param {Number} windowMs 观察窗口，默认 1500 ms
+     * @param {Number} tolerance 允许的波动（克），默认 0.2 g
+     */
+    function StableWatcher(windowMs, tolerance) {
+        this.windowMs = windowMs > 0 ? windowMs : 1500;
+        this.tolerance = (tolerance === undefined || tolerance === null) ? 0.2 : tolerance;
+        this.readings = [];
+    }
+
+    /** 清空（换一件东西、重连时用）。 */
+    StableWatcher.prototype.reset = function () {
+        this.readings = [];
+    };
+
+    /**
+     * 喂一个读数。
+     *
+     * @param {Number} grams 这一包的重量（克）
+     * @param {Number} now 时间戳，测起来方便，不传就用当前时间
+     * @return {Object} `{value, spread, count, stable}`
+     */
+    StableWatcher.prototype.feed = function (grams, now) {
+        var at = (typeof now === 'number') ? now : Date.now();
+        var value = Number(grams);
+        if (!isFinite(value)) {
+            return { value: 0, spread: 0, count: this.readings.length, stable: false };
+        }
+        this.readings.push({ at: at, grams: value });
+        var cutoff = at - this.windowMs;
+        while (this.readings.length > 1 && this.readings[0].at < cutoff) {
+            this.readings.shift();
+        }
+        var min = Infinity;
+        var max = -Infinity;
+        for (var i = 0; i < this.readings.length; i++) {
+            min = Math.min(min, this.readings[i].grams);
+            max = Math.max(max, this.readings[i].grams);
+        }
+        var first = this.readings[0].at;
+        var last = this.readings[this.readings.length - 1].at;
+        /* 窗口真的被覆盖到（不然一秒都不到的两个读数也会被当成“稳了”） */
+        var covered = (last - first) >= this.windowMs * 0.8;
+        var spread = (max - min);
+        return {
+            value: value,
+            spread: spread,
+            count: this.readings.length,
+            stable: this.readings.length >= 2 && covered && spread <= this.tolerance
+        };
+    };
+
     /** 这台浏览器能不能用蓝牙：要有 Web Bluetooth，且页面是安全上下文（https 或 localhost）。 */
     function supported() {
         return typeof root.navigator !== 'undefined'
@@ -674,6 +731,7 @@
 
     root.mfgBleProbe = {
         Probe: Probe,
+        StableWatcher: StableWatcher,
         defaultServices: DEFAULT_SERVICES,
         supported: supported,
         whyNotSupported: whyNotSupported,

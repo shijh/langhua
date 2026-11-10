@@ -93,7 +93,9 @@
                                         <img class="shot" data-line-shot="${l.scanShotId}" alt="订单截图里的商品图"
                                              src="/mfg/control/attachment?ownerTypeId=MFG_ATT_ORDER_SCAN&amp;ownerId=${l.scanShotId?url}&amp;thumb=1"/></#if></td>
                                     <td class="num"><input class="narrow" type="text" name="qty"
-                                            form="${lineForm}" value="${(l.qty)!0}"/></td>
+                                            form="${lineForm}" value="${(l.qty)!0}"/><#-- 按重量计量的料：点「称」连蓝牙称，稳定 1.5 秒后把克数填进这一格（Step 315） --><button
+                                            type="button" class="secondary" data-weigh="${lineForm}"
+                                            title="用蓝牙称重：读数稳定 1.5 秒后把克数填进这一格">称</button></td>
                                     <td class="num"><input class="narrow" type="text" name="unitPrice"
                                             form="${lineForm}" value="${((l.unitPrice)!0)?string("0.0000")}"/></td>
                                     <td class="num" data-goods-amount="${((l.goodsAmount)!0)?string("0.00")}">${((l.goodsAmount)!0)?string("0.00")}</td>
@@ -110,6 +112,82 @@
             </#if>
         </#list>
     </table>
+    <p class="hint" id="weighHint" data-weigh-hint="1">
+        按重量计量的料，可以点行里的「称」用蓝牙秤读重量：读数稳定 1.5 秒后才采用，
+        填进这一行的数量（草稿，点「保存」才写进单据）。需要 Chrome / Edge，地址是
+        <code>http://localhost:端口</code>。
+    </p>
+    <#-- 称重（Step 315）：按重量计量的料，点行里的「称」连蓝牙秤，读数稳定 1.5 秒后把克数填进这一行。
+         按钮是服务端渲染的、列表块还会被 fetch 换掉，所以监听挂在 document 上；脚本放在这里
+         （列表一渲染就带上），不要放到页尾那段只有详情页才渲染的脚本后面。 -->
+    <script src="/mfg/js/bleprobe.js"></script>
+    <script src="/mfg/js/scale.js"></script>
+    <script>
+    (function () {
+        var scale = window.mfgScale;
+        if (!scale) { return; }
+        var hint = document.getElementById('weighHint');
+        var session = null;
+        var activeButton = null;
+
+        function say(text, style) {
+            if (!hint) { return; }
+            hint.className = style || 'hint';
+            hint.textContent = text;
+        }
+
+        function stop() {
+            if (session) {
+                session.stop();
+                session = null;
+            }
+            if (activeButton) {
+                activeButton.disabled = false;
+                activeButton = null;
+            }
+        }
+
+        /* 0.1 g 精度的秤：照它自己的分辨率写，不要自己再加位 */
+        function gramsText(grams) {
+            return (Math.round(grams * 10) / 10).toFixed(1);
+        }
+
+        document.addEventListener('click', function (event) {
+            var button = event.target && event.target.closest ? event.target.closest('[data-weigh]') : null;
+            if (!button) { return; }
+            event.preventDefault();
+            if (activeButton) {
+                stop();
+                return;
+            }
+            var formId = button.getAttribute('data-weigh');
+            var input = document.querySelector('input[name="qty"][form="' + formId + '"]');
+            if (!input) {
+                say('这一行的数量框找不到了，刷新一次页面再试', 'error');
+                return;
+            }
+            activeButton = button;
+            button.disabled = true;
+            say('正在连秤…（浏览器会弹出蓝牙设备列表，选那台秤）');
+            scale.weigh({
+                onLog: function (line) { say(line); },
+                onValue: function (grams, state) {
+                    say(state.stable
+                        ? '读数 ' + gramsText(grams) + ' g，稳定 ✓ 正在写入'
+                        : '读数 ' + gramsText(grams) + ' g（正在变化，等它稳…）');
+                },
+                onStable: function (grams) {
+                    input.value = gramsText(grams);
+                    say('已填入 ' + gramsText(grams) + ' g（点这一行的「保存」才写进单据）', 'ok');
+                    stop();
+                }
+            }).catch(function (error) {
+                say((error && error.message) || String(error), 'error');
+                stop();
+            });
+        });
+    }());
+    </script>
     <#-- the forms the cells of a line are bound to; a form may not sit inside a table -->
     <#list receipts as r>
         <#list (linesByReceipt[r.receiptId])![] as l>
