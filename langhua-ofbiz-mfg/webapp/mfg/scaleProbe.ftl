@@ -53,6 +53,13 @@
         标准体重秤（0x181D）会自动按规范算成 kg；别的协议先看下面的原始字节，
         文本帧（例如 <code>ST,GS,+  1.234kg</code>）也会自动认出来。
     </p>
+    <p id="bleBytes" class="ble-bytes" data-ble-bytes="">还没有收到数据：连上以后秤一般每隔一两秒推一包。</p>
+    <div id="bleWindows" class="ble-windows" data-ble-windows="1"></div>
+    <p class="hint">
+        这张表把每一包都按<b>两字节窗口</b>算了一遍（小端 / 大端，以及 ×0.01、×0.1、×0.005 kg 三种分辨率）。
+        <b>站上秤、等它稳定</b>再看：哪一行的数变成 60~100，那两个字节就是重量，同一行「小端×0.01」
+        那一列就是公斤数；「变化」列在涨的行才是活的（只印时间的那几行不会涨）。
+    </p>
     <p>
         发一条命令（可选）：
         <input type="text" id="bleWrite" size="34" placeholder="十六进制，例如 01 或 1b 07" data-ble-write="1"/>
@@ -61,6 +68,10 @@
     </p>
     <p class="hint">
         有的秤要先收一条“开机 / 换单位 / 连续传输”才会推数据，命令看它的 App 抓包或说明书。
+    </p>
+    <p>
+        <button type="button" id="bleCopy" class="secondary" data-ble-copy="1">复制日志</button>
+        <button type="button" id="bleClear" class="secondary" data-ble-clear="1">清空日志</button>
     </p>
     <pre id="bleLog" class="ble-log" data-ble-log="1"></pre>
     <p class="hint">
@@ -86,10 +97,17 @@
         var writeBox = document.getElementById('bleWrite');
         var charSelect = document.getElementById('bleChar');
         var sendButton = document.getElementById('bleSend');
+        var bytesLine = document.getElementById('bleBytes');
+        var windowsBox = document.getElementById('bleWindows');
+        var copyButton = document.getElementById('bleCopy');
+        var clearButton = document.getElementById('bleClear');
         if (!lib || !box) { return; }
 
         var probe = new lib.Probe(log);
         var writable = [];
+        /* 每两个字节一组的变化次数：站上去以后只有重量那两组会一直涨 */
+        var changedCount = {};
+        var previousPacket = null;
 
         function stamp() {
             var now = new Date();
@@ -256,6 +274,59 @@
         probe.onTree = renderTree;
         probe.onReading = showReading;
 
+        /*
+         * 每一包都过一遍：先把原始字节写出来（一个字节两位，带偏移），再把两字节窗口的表算出来。
+         * 厂商自定义协议只能这么读——重量在哪两个字节里、是什么单位，靠「站上去哪一行跟着变」定。
+         */
+        probe.onPacket = function (uuid, bytes) {
+            var hex = lib.hexOf(bytes);
+            var spaced = hex.replace(/(..)/g, '$1 ').replace(/\s+$/, '');
+            bytesLine.textContent = '最新一包（' + bytes.length + ' 字节，来自 ' + lib.shortUuid(uuid) + '）：'
+                + spaced;
+            bytesLine.setAttribute('data-ble-bytes', hex);
+            renderWindows(bytes, previousPacket);
+            previousPacket = bytes;
+        };
+
+        function renderWindows(bytes, previous) {
+            var rows = lib.byteWindows(bytes, previous);
+            clear(windowsBox);
+            if (!rows.length) { return; }
+            var table = el('table', 'inner');
+            var head = el('tr');
+            ['位置', '原始', '小端', '小端×0.01', '小端×0.1', '大端', '大端×0.01', '变化']
+                .forEach(function (title) {
+                    var th = el('th');
+                    th.textContent = title;
+                    head.appendChild(th);
+                });
+            table.appendChild(head);
+            rows.forEach(function (row) {
+                var count = (changedCount[row.offset] || 0) + (row.changed ? 1 : 0);
+                changedCount[row.offset] = count;
+                var line = el('tr');
+                line.setAttribute('data-ble-window', row.offset);
+                if (row.changed) { line.className = 'changed'; }
+                function cell(text, numeric) {
+                    var td = el('td', numeric ? 'num' : '');
+                    td.textContent = text;
+                    line.appendChild(td);
+                    return td;
+                }
+                cell(row.offset);
+                var raw = cell(row.raw);
+                raw.className = 'num nowrap';
+                cell(String(row.little), true);
+                cell(row.littleKg.toFixed(2), true);
+                cell(String(row.littleTenth), true);
+                cell(String(row.big), true);
+                cell(row.bigKg.toFixed(2), true);
+                cell(count ? String(count) : '—', true);
+                table.appendChild(line);
+            });
+            windowsBox.appendChild(table);
+        }
+
         /* 清单：一行一个 UUID；`0x181d` 这种短写法补成 128 位 */
         function servicesFromBox() {
             var lines = String(servicesBox.value || '').split(/\r?\n/);
@@ -294,6 +365,11 @@
             charSelect.value = '';
             reading.textContent = '—';
             reading.setAttribute('data-ble-reading', '');
+            bytesLine.textContent = '还没有收到数据：连上以后秤一般每隔一两秒推一包。';
+            bytesLine.removeAttribute('data-ble-bytes');
+            clear(windowsBox);
+            changedCount = {};
+            previousPacket = null;
             say('正在连接…');
             probe.connect(servicesFromBox()).then(function (services) {
                 say('已连上：' + services.length + ' 个服务', 'ok');
@@ -329,5 +405,48 @@
                 say((error && error.message) || String(error), 'error');
             });
         });
+
+        /* 日志要能整段复制走：截图看不清十六进制，粘成文字最省事 */
+        function selectLog() {
+            var range = document.createRange();
+            range.selectNodeContents(logBox);
+            var selection = window.getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+        }
+
+        copyButton.addEventListener('click', function () {
+            var text = logBox.textContent;
+            if (!text) {
+                say('日志还是空的', 'error');
+                return;
+            }
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(text).then(function () {
+                    say('日志已复制（' + text.length + ' 个字符）', 'ok');
+                }, function () {
+                    selectLog();
+                    say('浏览器不让直接写剪贴板，已经全选，按 Ctrl+C', 'warn');
+                });
+            } else {
+                selectLog();
+                say('已经全选，按 Ctrl+C', 'warn');
+            }
+        });
+
+        clearButton.addEventListener('click', function () {
+            logBox.textContent = '';
+            changedCount = {};
+            previousPacket = null;
+            say('日志已清空');
+        });
+
+        /*
+         * 没有真机时验页面用：喂一包假数据给同一段显示逻辑（只动这一页的显示，不写库、不发蓝牙）。
+         * 浏览器控制台里 `mfgScaleFeed('a7 00 1e 10 00 00 01 1a 87')` 就能看到表长什么样。
+         */
+        window.mfgScaleFeed = function (hex) {
+            probe.onPacket('0000fff1-0000-1000-8000-00805f9b34fb', lib.parseHexInput(hex));
+        };
     }());
 </script>

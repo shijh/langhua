@@ -78,6 +78,9 @@
     /** 每个特征值最多留这么多字节（文本帧会分几包到，认数字要在拼起来的缓冲里找）。 */
     var MAX_BUFFER = 64;
 
+    /** 字节解读表最多列这么多行（一包 20 个字节就 19 行，再多也没人看）。 */
+    var MAX_WINDOWS = 24;
+
     var PROPERTY_ORDER = ['read', 'write', 'writeWithoutResponse', 'notify', 'indicate',
         'broadcast', 'authenticatedSignedWrites', 'reliableWrite', 'writableAuxiliaries'];
 
@@ -302,6 +305,49 @@
         return bytes;
     }
 
+    function twoHex(value) {
+        var one = value & 0xFF;
+        return (one < 16 ? '0' : '') + one.toString(16);
+    }
+
+    /**
+     * 把一包字节按**两字节窗口**解读一遍。
+     *
+     * 为什么：厂商自定义的秤几乎都把重量放在相邻两个字节里，但小端 / 大端、0.005 / 0.01 / 0.1 kg
+     * 各种写法都有。与其猜，不如把每个窗口的几种算法都算出来——**站上去以后哪个数变成 60~100，
+     * 哪两个字节就是重量**，单位与分辨率看它跟着实际体重走的那一列。
+     *
+     * @param {Array} bytes 这一包的字节
+     * @param {Array} previous 上一包（用来标出哪两个字节变了），可空
+     * @return {Array} 每行 `{offset, raw, little, littleKg, littleTenth, big, bigKg, changed, changedBytes}`
+     */
+    function byteWindows(bytes, previous) {
+        var rows = [];
+        if (!bytes || bytes.length < 2) {
+            return rows;
+        }
+        var sameLength = !!previous && previous.length === bytes.length;
+        var limit = Math.min(bytes.length - 1, MAX_WINDOWS);
+        for (var i = 0; i < limit; i++) {
+            var low = bytes[i] & 0xFF;
+            var high = bytes[i + 1] & 0xFF;
+            var little = low | (high << 8);
+            var big = (low << 8) | high;
+            rows.push({
+                offset: i + '-' + (i + 1),
+                raw: twoHex(low) + ' ' + twoHex(high),
+                little: little,
+                littleKg: round3(little * 0.01),
+                littleTenth: round3(little * 0.1),
+                littleHalf: round3(little * 0.005),
+                big: big,
+                bigKg: round3(big * 0.01),
+                changed: sameLength && ((previous[i] & 0xFF) !== low || (previous[i + 1] & 0xFF) !== high)
+            });
+        }
+        return rows;
+    }
+
     /** 这台浏览器能不能用蓝牙：要有 Web Bluetooth，且页面是安全上下文（https 或 localhost）。 */
     function supported() {
         return typeof root.navigator !== 'undefined'
@@ -430,6 +476,9 @@
         this.buffers[key] = buffer;
         this.log('← ' + shortUuid(uuid) + '  ' + hexOf(bytes) + '  |' + asciiOf(bytes) + '|'
             + '  （' + bytes.length + ' 字节）');
+        if (this.onPacket) {
+            this.onPacket(uuid, bytes);
+        }
         var reading = parseReading(uuid, bytes, buffer);
         if (reading && this.onReading) {
             this.onReading(reading);
@@ -531,6 +580,7 @@
         guessReading: guessReading,
         parseReading: parseReading,
         parseHexInput: parseHexInput,
+        byteWindows: byteWindows,
         sleep: sleep
     };
 }(typeof window !== 'undefined' ? window : this));
