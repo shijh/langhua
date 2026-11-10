@@ -151,7 +151,9 @@
                     <option value="MFG_MOVE_RECEIPT">补入库</option>
                     <option value="MFG_MOVE_ADJUST">调整（可填负数）</option>
                 </select>
-                数量 <input type="text" name="qty" size="8"/>
+                数量 <input type="text" name="qty" id="moveQty" size="8"/><#-- 按重量计量：点「称」连蓝牙秤，稳定后把克数填进这一格（Step 319） --><button
+                        type="button" class="secondary" data-weigh-target="moveQty"
+                        title="用蓝牙称重：读数稳定 1.5 秒后把克数填进数量">称</button>
                 工单 <input type="text" name="workOrderId" size="14" placeholder="退料时填"/>
                 单号 <input type="text" name="referenceNo" size="12"/>
                 操作人 <input type="text" name="operatorName" size="8"/>
@@ -175,6 +177,22 @@
                     type.value = wanted;
                 }
             });
+        }());
+        </script>
+        <p class="hint" id="moveWeighHint" data-weigh-hint="1">
+            <span id="moveWeighText">按重量计量的料，点「称」用蓝牙秤读重量：读数稳定 1.5 秒后才采用，
+            把克数填进上面的数量。需要 Chrome / Edge，地址是 <code>http://localhost:端口</code>。</span>
+            <button type="button" class="secondary" id="moveWeighAll" data-weigh-all="1" hidden>列出全部蓝牙设备</button>
+        </p>
+        <#-- 称重（Step 319）：接线全在 js/scale.js 的 weighButtons() 里 -->
+        <script src="/mfg/js/bleprobe.js?v=3"></script>
+        <script src="/mfg/js/scale.js?v=3"></script>
+        <script>
+        (function () {
+            var scale = window.mfgScale;
+            if (!scale) { return; }
+            scale.weighButtons({ hint: 'moveWeighHint', text: 'moveWeighText', all: 'moveWeighAll',
+                done: '点「登记」才写进流水' });
         }());
         </script>
     </fieldset>
