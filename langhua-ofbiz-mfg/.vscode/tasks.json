@@ -485,6 +485,12 @@
 			"type": "shell",
 			"command": "cmd /c F:\\build-ofbiz\\commit300.bat",
 			"group": "none"
+		},
+		{
+			"label": "deploy-test-309",
+			"type": "shell",
+			"command": "cmd /c \"C:\\Users\\shi.jinghai-honor\\AppData\\Local\\Temp\\jup\\deploy-test.bat\"",
+			"group": "none"
 		}
 	]
 }

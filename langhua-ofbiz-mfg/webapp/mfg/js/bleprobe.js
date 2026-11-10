@@ -313,13 +313,16 @@
     /**
      * 把一包字节按**两字节窗口**解读一遍。
      *
-     * 为什么：厂商自定义的秤几乎都把重量放在相邻两个字节里，但小端 / 大端、0.005 / 0.01 / 0.1 kg
-     * 各种写法都有。与其猜，不如把每个窗口的几种算法都算出来——**站上去以后哪个数变成 60~100，
-     * 哪两个字节就是重量**，单位与分辨率看它跟着实际体重走的那一列。
+     * 为什么：厂商自定义的秤几乎都把重量放在相邻两个字节里，但小端 / 大端、0.1 g / 1 g / 10 g
+     * 各种写法都有。与其猜，不如把每个窗口的几种算法都算出来——**放上一个已知重量的东西，
+     * 哪一行的数与秤上显示的对得上，那两个字节就是重量**，单位看它落在哪一列。
+     *
+     * 5 kg / 0.1 g 的桌面秤：0.1 g 为一个单位时最大 50000，正好是两个字节（0..65535）装得下，
+     * 所以最有可能的是「0.1 g」那一列。
      *
      * @param {Array} bytes 这一包的字节
      * @param {Array} previous 上一包（用来标出哪两个字节变了），可空
-     * @return {Array} 每行 `{offset, raw, little, littleKg, littleTenth, big, bigKg, changed, changedBytes}`
+     * @return {Array} 每行 `{offset, raw, little, littleTenthGrams, big, bigTenthGrams, changed}`
      */
     function byteWindows(bytes, previous) {
         var rows = [];
@@ -337,11 +340,10 @@
                 offset: i + '-' + (i + 1),
                 raw: twoHex(low) + ' ' + twoHex(high),
                 little: little,
-                littleKg: round3(little * 0.01),
-                littleTenth: round3(little * 0.1),
-                littleHalf: round3(little * 0.005),
+                /* 0.1 g 是一个单位时除以 10 得克；1 g 是一个单位时原值就是克（那一列直接用小端整数） */
+                littleTenthGrams: little / 10,
                 big: big,
-                bigKg: round3(big * 0.01),
+                bigTenthGrams: big / 10,
                 changed: sameLength && ((previous[i] & 0xFF) !== low || (previous[i + 1] & 0xFF) !== high)
             });
         }
