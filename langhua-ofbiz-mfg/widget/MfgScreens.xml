@@ -279,6 +279,29 @@
         </section>
     </screen>
 
+    <!-- A Bluetooth low energy probe: what the device (a new scale) actually offers, and the raw
+         bytes it pushes. Read only - it touches no table, it only reads (Step 308) -->
+    <screen name="scaleProbe">
+        <section>
+            <actions>
+                <set field="title" value="Bluetooth Probe"/>
+                <set field="pageTitle" value="蓝牙秤探测"/>
+                <set field="activeMenu" value="scaleProbe"/>
+            </actions>
+            <widgets>
+                <decorator-screen name="mfg-decorator" location="component://mfg/widget/MfgCommonScreens.xml">
+                    <decorator-section name="body">
+                        <platform-specific>
+                            <html>
+                                <html-template location="component://mfg/webapp/mfg/scaleProbe.ftl"/>
+                            </html>
+                        </platform-specific>
+                    </decorator-section>
+                </decorator-screen>
+            </widgets>
+        </section>
+    </screen>
+
     <!-- Stock on hand per component, safety stock, movements and counts -->
     <screen name="stock">
         <section>

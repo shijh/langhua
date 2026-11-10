@@ -770,6 +770,12 @@
         <response name="success" type="view" value="settings"/>
     </request-map>
 
+    <!-- a Bluetooth low energy probe for a new device (a scale): it reads, it never writes -->
+    <request-map uri="scaleProbe">
+        <security https="true" auth="true"/>
+        <response name="success" type="view" value="scaleProbe"/>
+    </request-map>
+
     <request-map uri="settingsSave">
         <security https="true" auth="true"/>
         <event type="service" invoke="mfgSettingsSave"/>
@@ -1285,6 +1291,7 @@
     <view-map name="vendors" type="screen" page="component://mfg/widget/MfgScreens.xml#vendors"/>
     <view-map name="users" type="screen" page="component://mfg/widget/MfgScreens.xml#users"/>
     <view-map name="settings" type="screen" page="component://mfg/widget/MfgScreens.xml#settings"/>
+    <view-map name="scaleProbe" type="screen" page="component://mfg/widget/MfgScreens.xml#scaleProbe"/>
     <view-map name="claims" type="screen" page="component://mfg/widget/MfgScreens.xml#claims"/>
     <view-map name="buyers" type="screen" page="component://mfg/widget/MfgScreens.xml#buyers"/>
     <view-map name="quality" type="screen" page="component://mfg/widget/MfgScreens.xml#quality"/>

@@ -28,7 +28,7 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/mfg/images/logo-32.png"/>
     <link rel="icon" type="image/png" sizes="64x64" href="/mfg/images/logo-64.png"/>
     <link rel="apple-touch-icon" href="/mfg/images/logo-180.png"/>
-    <link rel="stylesheet" type="text/css" href="/mfg/css/mfg.css?v=55"/>
+    <link rel="stylesheet" type="text/css" href="/mfg/css/mfg.css?v=56"/>
 <#--
   A login that was asked for because the session ran out renders the start page in place (the
   framework answers the login form by rendering the main view, so the address bar still says
@@ -103,7 +103,8 @@
     </#if>
     <#if canCost><@navItem 'quality' '/mfg/control/quality' '质量指标'/></#if>
     <#if canManageAccounts><@navItem 'users' '/mfg/control/users' '用户账号'/>
-<@navItem 'settings' '/mfg/control/settings' '系统设置'/></#if>
+<@navItem 'settings' '/mfg/control/settings' '系统设置'/>
+<@navItem 'scaleProbe' '/mfg/control/scaleProbe' '蓝牙秤'/></#if>
     <a href="/mfg/control/logout" class="logout">退出登录</a>
 </p>
 

@@ -185,6 +185,13 @@ input[type="submit"], button {
     cursor: pointer;
 }
 input[type="submit"]:hover, button:hover { background: var(--accent-hover); }
+/* 次要按钮（一页只有一个蓝按钮）：断开、读一次这类 */
+button.secondary, input[type="submit"].secondary {
+    background: var(--bg-input);
+    color: var(--fg);
+    border: 1px solid var(--border-strong);
+}
+button.secondary:hover, input[type="submit"].secondary:hover { background: #3a3d41; }
 /* row level buttons stay quiet: only the main action of a page is blue */
 table input[type="submit"], table button {
     background: var(--bg-input);
@@ -250,6 +257,18 @@ textarea.bom { width: 46em; height: 7em; font-size: .85em; }
 .att-note-edit { margin-top: .2em; }
 .att-note-edit > summary { cursor: pointer; }
 .att-note-edit textarea { width: 22em; }
+/* 蓝牙探测页：GATT 树与原始字节日志 */
+.ble-service { margin-top: .8em; }
+.ble-service > p { margin: .2em 0; }
+.ble-service table { width: auto; margin: .2em 0 .4em; }
+.ble-service td, .ble-service th { padding: 3px 10px; vertical-align: middle; }
+.ble-reading { font-size: 1.8em; color: var(--fg-strong); }
+.ble-log {
+    max-width: 62em; max-height: 20em; overflow: auto; margin: .6em 0 0;
+    padding: .5em .8em; background: var(--bg-widget); border: 1px solid var(--border);
+    border-radius: 4px; font-size: .85em; line-height: 1.45; white-space: pre-wrap;
+}
+.ble-log:empty::before { content: '（还没有数据）'; color: var(--fg-muted); }
 /* 说明的多行框与「保存项目」按钮底边对齐（textarea 的基线是它最后一行的基线，默认会把按钮顶高一截） */
 .note-row { display: inline-flex; align-items: flex-end; gap: .8em; }
 code { background: var(--bg-widget); color: var(--code); padding: 1px 4px; border-radius: 2px;

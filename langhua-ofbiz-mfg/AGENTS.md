@@ -707,6 +707,46 @@ OFBiz **硬件组装生产管理**插件（产品/BOM/工艺 → 工单 → 报�
     「已输入 204 / 255 字」。
   - 回归：单测 **276**（新增 `refusesANoteLongerThanTheColumnHolds`）、`verify-m28b` **0 FAIL**（3 条 SKIP，
     同上）、`verify-m13` **54/0**、`smoke-dev-pages` **28/28**、`check-prod-237` **27/27**；`mfg.css?v=55` 五处 `<link>` 一起改。三套实例已发版。
+- **Step 308：蓝牙秤探测页（先看清协议，再决定要不要接进正式功能）**（用户「买了个蓝牙电子秤，想试试能不能通过浏览器的
+  蓝牙读到读数」）：`/mfg/control/scaleProbe`（导航在「系统设置」后面，`canManageAccounts` 才看得到），
+  **只读、不写库、不碰任何单据**。
+  - **两个前提必须先说清**：① 浏览器只做 **BLE**（Web Bluetooth），经典蓝牙 SPP 的串口秤**完全没有接口**；
+    ② 要 **Chrome / Edge** 且地址是 `http://localhost:端口`（自签证书的 https 不算安全上下文，`navigator.bluetooth` 直接没有）
+    ——与标签机那页同一条规矩，页面上也写着这两句。
+  - **为什么做通用探测而不是写死型号**：标准体重秤服务（`0x181D` / 特征 `0x2A9D`）只有少数几家在用，国产称重模块
+    多半是厂商自定义服务（`fff0` / `ffe0` / Nordic 透传），帧格式只能从真机字节里认。所以这一页只做三件事：
+    **连上 → 把 GATT 树列出来 → 把收到的通知按十六进制 + ASCII 打出来**。
+  - 驱动 `webapp/mfg/js/bleprobe.js`（纯 ES5、无依赖，和 `niimbot.js` 一个路子）：`Probe.connect()` 用
+    `requestDevice({acceptAllDevices: true, optionalServices: [...20 个常见 UUID]})`——**`optionalServices` 是硬约束**，
+    没列进去的服务页面根本拿不到（浏览器报 `No Services`），所以页面把这个清单做成可编辑的 `textarea`，
+    短写法 `0x181d` 会补成 128 位；`onTree` 交出服务/特征值/属性，`subscribe()` 订阅 notify/indicate，
+    `receive()` 打日志 + 拼缓冲 + 认读数，`read()` 读一次（有些秤只支持读），`send()` 写一条命令
+    （有的秤要先收「开机 / 换单位 / 连续传输」）。
+  - **实测出来的读数只有两条路，别自己加第三条**：① `0x2A9D` 按规范解——flags 的 bit0 是单位
+    （0 = 公制，分辨率 **0.005 kg**；1 = 英制，0.01 lb），bit1/2/3 表示后面还跟时间戳 / 用户号 / BMI 与身高
+    （详情里会写出来）；② 其余一律当**文本帧**扫 `数字 + 单位`（`ST,GS,+  1.234kg`、`250g`、`3.5斤`），
+    `g` / `斤` / `公斤` 都折成 kg。二进制自定义协议**不猜**——猜错比不猜更糟，看原始字节。
+  - **文本要按 UTF-8 解**（`textOf`）：只用 `asciiOf` 的话中文字节被画成 `.`，`3.5斤` 永远认不出来
+    （第一版就这么错的）。全是 ASCII 时走 `asciiOf`（不可打印画成 `.`，一眼看出是文本帧），有高位字节才试 `TextDecoder(fatal)`。
+  - 页面：`webapp/mfg/scaleProbe.ftl` 三段（连上 / 它有什么 / 它推什么），`#bleLog` 是 `<pre>`，
+    `.ble-log:empty::before` 显示「（还没有数据）」；断言用 `data-ble-scan` / `data-ble-state` / `data-ble-tree`
+    / `data-ble-has-scale` / `data-ble-reading` / `data-ble-log`，不碰中文。能推送的**一律自动订阅**（踩一下就该出数），
+    能写的特征值进 `#bleChar` 下拉。`mfg.css` 加了 `.ble-*` 与**通用的 `button.secondary`**（页面上只能有一个蓝按钮，
+    原来只有 `table button` 与 `signin` 那一套有次要样式），版本 `mfg.css?v=56`（五处 `<link>` 一起改）。
+  - 验法（没有真秤也能跑）：`%TEMP%\jup\js-check\bleprobe-test.js` **13 项**（短 UUID、hex/ASCII、
+    公制 72.315 kg / 英制 155.32 lb、带时间戳的 flags、文本帧四种写法、`g`/`斤` 折 kg、
+    认不出就不给数、`parseReading` 只对 `0x2A9D` 硬解、十六进制输入的四种写法与两种报错、
+    默认清单全是合法 128 位 UUID 且含 `0x181D`）与 `bleprobe-driver-test.js` **9 项**
+    （假设备走一遍 connect → 列服务 → 订阅 → 收到一帧 72.315 → 读一次 → 写一条 → 只读特征值被拒 → 断开）；
+    页面这一半用 `%TEMP%\jup\check-scale-page.ps1`（**20 项**，dev 与 test 都跑，全 ASCII——
+    PS 5.1 按 ANSI 读没 BOM 的 `.ps1`，中文断言要用码点拼出来，`[string]::Join` 对 `int[]` 会拼成十进制数字）。
+    真机那一步只能由人点「搜索蓝牙设备」，所以页面把日志（`←` 秤推的 / `→` 我们发的）留给下一步定协议。
+  - 回归：单测 **276**、`smoke-dev-pages` **28/28**、`verify-m12` **94/0**（导航与装饰器断言）、
+    `check-prod-237` **26/27**——少的那 1 项是「jar 是刚编的」：这一轮**没改 Java**，生产 jar 的时间戳没变。
+  - 导航项在「系统设置」后面（`canManageAccounts` 才看得到）；`mfg.css?v=56` 五处 `<link>` 一起改。
+    三套实例的 `js/bleprobe.js`、`scaleProbe.ftl`、`css/mfg.css` 逐文件哈希一致。
+  - **还没做的**：把读数接进正式功能（报工数量 / 来料数量）。等真机日志出来、哪几个字节是重量定了再做，
+    别提前猜。
 
 
 ## 测试与巡检

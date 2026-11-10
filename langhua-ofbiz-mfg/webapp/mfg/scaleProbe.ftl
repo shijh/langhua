@@ -1,0 +1,333 @@
+<#ftl encoding="UTF-8">
+<#--
+  蓝牙秤探测（Step 308）：先看清楚一台 BLE 设备有什么服务、推什么字节，再决定要不要把它做成正式功能。
+
+  为什么单独一页：体重秤的协议各家不同——标准体重秤服务（0x181D / 0x2A9D）只有少数几家在用，
+  国产称重模块多半是厂商自定义服务（fff0 / ffe0 / Nordic 透传），帧格式只能从真机字节里认。
+  所以这一页只做三件事：连上、把 GATT 树列出来、把收到的通知按十六进制 + ASCII 打出来。
+
+  前提与标签机那一页一样：Chrome / Edge，且地址是 http://localhost:端口（自签证书的 https 不算安全上下文）。
+-->
+<h1>蓝牙秤探测</h1>
+<p class="hint">
+    用本机蓝牙读一台 BLE 设备（新买的电子秤）的原始数据：连上以后把它的服务 / 特征值列出来，
+    能推送的自动订阅，收到什么都按<b>十六进制 + ASCII</b> 打在下面。
+    这个页面只读不写库，也不会改任何单据——验通了再把「读数」接进正式功能。
+</p>
+
+<fieldset id="bleProbe" data-ble-probe="1" data-ble-supported="">
+    <legend>第 1 步　连上秤</legend>
+    <p>
+        <button type="button" id="bleScan" data-ble-scan="1">搜索蓝牙设备</button>
+        <button type="button" id="bleDisconnect" class="secondary" data-ble-disconnect="1">断开</button>
+        <span id="bleState" class="hint" data-ble-state="">还没有连</span>
+    </p>
+    <p class="hint" id="bleSupport" data-ble-support=""></p>
+    <details>
+        <summary class="hint">允许访问的服务（连上却看不到服务时，把它的 UUID 加一行再连）</summary>
+        <p class="hint">
+            浏览器只把这张清单里的服务交给页面，所以清单外的服务列不出来（浏览器会报
+            <code>No Services</code>）。一行一个 UUID；<code>0x181d</code> 这种短写法也认。
+        </p>
+        <textarea id="bleServices" rows="8" cols="52" data-ble-services="1"></textarea>
+    </details>
+    <p class="hint">
+        秤只在广播时才看得见：先装上电池 / 上电，有的要<b>踩一下</b>或按一下按钮才会亮起蓝牙。
+        手机上的秤 App 先关掉——BLE 一次只让一个中心连着。
+    </p>
+</fieldset>
+
+<fieldset>
+    <legend>第 2 步　它有什么</legend>
+    <div id="bleTree" class="ble-tree" data-ble-tree="1" data-ble-has-scale="">
+        <p class="hint">连上以后这里会列出服务与特征值。</p>
+    </div>
+</fieldset>
+
+<fieldset>
+    <legend>第 3 步　它推什么</legend>
+    <p>
+        当前读数：<b id="bleReading" class="ble-reading" data-ble-reading="">—</b>
+    </p>
+    <p class="hint" id="bleSource" data-ble-source="">
+        标准体重秤（0x181D）会自动按规范算成 kg；别的协议先看下面的原始字节，
+        文本帧（例如 <code>ST,GS,+  1.234kg</code>）也会自动认出来。
+    </p>
+    <p>
+        发一条命令（可选）：
+        <input type="text" id="bleWrite" size="34" placeholder="十六进制，例如 01 或 1b 07" data-ble-write="1"/>
+        <select id="bleChar" data-ble-char="1"><option value="">（连上后选特征值）</option></select>
+        <button type="button" id="bleSend" data-ble-send="1">发出去</button>
+    </p>
+    <p class="hint">
+        有的秤要先收一条“开机 / 换单位 / 连续传输”才会推数据，命令看它的 App 抓包或说明书。
+    </p>
+    <pre id="bleLog" class="ble-log" data-ble-log="1"></pre>
+    <p class="hint">
+        把上面的日志发我（<code>←</code> 开头是秤推的，<code>→</code> 是我们发的）就能定协议：
+        哪一包里的哪两个字节是重量、单位是什么。
+    </p>
+</fieldset>
+
+<script src="/mfg/js/bleprobe.js"></script>
+<script>
+    (function () {
+        var lib = window.mfgBleProbe;
+        var box = document.getElementById('bleProbe');
+        var scanButton = document.getElementById('bleScan');
+        var disconnectButton = document.getElementById('bleDisconnect');
+        var state = document.getElementById('bleState');
+        var support = document.getElementById('bleSupport');
+        var servicesBox = document.getElementById('bleServices');
+        var tree = document.getElementById('bleTree');
+        var reading = document.getElementById('bleReading');
+        var source = document.getElementById('bleSource');
+        var logBox = document.getElementById('bleLog');
+        var writeBox = document.getElementById('bleWrite');
+        var charSelect = document.getElementById('bleChar');
+        var sendButton = document.getElementById('bleSend');
+        if (!lib || !box) { return; }
+
+        var probe = new lib.Probe(log);
+        var writable = [];
+
+        function stamp() {
+            var now = new Date();
+            function two(n) { return (n < 10 ? '0' : '') + n; }
+            return two(now.getHours()) + ':' + two(now.getMinutes()) + ':' + two(now.getSeconds());
+        }
+
+        function log(line) {
+            logBox.textContent += stamp() + '  ' + line + '\n';
+            logBox.scrollTop = logBox.scrollHeight;
+        }
+
+        function say(text, style) {
+            state.className = style ? style : 'hint';
+            state.textContent = text;
+        }
+
+        function el(tag, className) {
+            var node = document.createElement(tag);
+            if (className) { node.className = className; }
+            return node;
+        }
+
+        function clear(node) {
+            while (node.firstChild) { node.removeChild(node.firstChild); }
+        }
+
+        /* 读数：数字照原样，单位单独写，方便一眼看出 kg 还是 lb */
+        function showReading(found) {
+            var text = found.value + ' ' + found.unit;
+            reading.textContent = text;
+            reading.setAttribute('data-ble-reading', text);
+            source.textContent = found.source + (found.detail ? '　' + found.detail : '');
+            log('≈ 读数 ' + text + '　' + found.source);
+        }
+
+        /* GATT 树：服务一行，下面一张小表列特征值与属性 */
+        function renderTree(services) {
+            clear(tree);
+            writable = [];
+            var scale = false;
+            services.forEach(function (row) {
+                if (lib.isScaleService(row.uuid)) { scale = true; }
+                var block = el('div', 'ble-service');
+                block.setAttribute('data-ble-service', row.uuid);
+                var head = el('p');
+                var code = el('code');
+                code.textContent = lib.shortUuid(row.uuid);
+                head.appendChild(code);
+                if (row.name) {
+                    var name = el('span', 'hint');
+                    name.textContent = '　' + row.name;
+                    head.appendChild(name);
+                }
+                block.appendChild(head);
+                var table = el('table', 'inner');
+                var headRow = el('tr');
+                ['特征值', '属性', '用途', '操作'].forEach(function (title) {
+                    var th = el('th');
+                    th.textContent = title;
+                    headRow.appendChild(th);
+                });
+                table.appendChild(headRow);
+                row.characteristics.forEach(function (one) {
+                    table.appendChild(characteristicRow(one));
+                });
+                block.appendChild(table);
+                tree.appendChild(block);
+            });
+            tree.setAttribute('data-ble-has-scale', scale ? 'Y' : 'N');
+            if (!scale) {
+                var note = el('p', 'hint');
+                note.textContent = '这台设备没有标准体重秤服务（0x181D）：大概率是厂商自定义协议，'
+                    + '踩一下秤，看下面第 3 步的原始字节。';
+                tree.appendChild(note);
+            }
+            fillWriteTargets(services);
+            autoSubscribe(services);
+        }
+
+        function characteristicRow(one) {
+            var row = el('tr');
+            row.setAttribute('data-ble-characteristic', one.uuid);
+            var id = el('td');
+            var code = el('code');
+            code.textContent = lib.shortUuid(one.uuid);
+            id.appendChild(code);
+            row.appendChild(id);
+
+            var props = el('td');
+            props.textContent = lib.propertyText(one.properties) || '—';
+            row.appendChild(props);
+
+            var use = el('td');
+            var uses = [];
+            if (one.properties.notify || one.properties.indicate) { uses.push('推送读数'); }
+            if (one.properties.read) { uses.push('可以读一次'); }
+            if (one.properties.write || one.properties.writeWithoutResponse) { uses.push('可以写命令'); }
+            use.textContent = uses.join(' / ') || '—';
+            row.appendChild(use);
+
+            var actions = el('td');
+            if (one.properties.read) {
+                var readButton = el('button', 'secondary');
+                readButton.type = 'button';
+                readButton.textContent = '读一次';
+                readButton.setAttribute('data-ble-read', one.uuid);
+                readButton.addEventListener('click', function () {
+                    probe.read(one.object).catch(function () {
+                        say('这一项读不出来', 'error');
+                    });
+                });
+                actions.appendChild(readButton);
+            }
+            if (one.properties.notify || one.properties.indicate) {
+                var status = el('span', 'hint');
+                status.setAttribute('data-ble-subscribed', 'N');
+                status.textContent = '　未订阅';
+                actions.appendChild(status);
+                one.status = status;
+            }
+            row.appendChild(actions);
+            return row;
+        }
+
+        /* 能推送的一律先订阅上：踩一下秤就该出数，不用再点一遍 */
+        function autoSubscribe(services) {
+            services.forEach(function (row) {
+                row.characteristics.forEach(function (one) {
+                    if (!(one.properties.notify || one.properties.indicate)) { return; }
+                    probe.subscribe(one.object).then(function () {
+                        if (!one.status) { return; }
+                        one.status.textContent = '　已订阅';
+                        one.status.setAttribute('data-ble-subscribed', 'Y');
+                    }).catch(function (error) {
+                        log('订阅 ' + lib.shortUuid(one.uuid) + ' 失败：' + ((error && error.message) || error));
+                    });
+                });
+            });
+        }
+
+        function fillWriteTargets(services) {
+            clear(charSelect);
+            var none = el('option');
+            none.value = '';
+            none.textContent = '（选要写的特征值）';
+            charSelect.appendChild(none);
+            writable = [];
+            services.forEach(function (row) {
+                row.characteristics.forEach(function (one) {
+                    if (!(one.properties.write || one.properties.writeWithoutResponse)) { return; }
+                    writable.push(one);
+                    var option = el('option');
+                    option.value = String(writable.length - 1);
+                    option.textContent = lib.shortUuid(row.uuid) + ' / ' + lib.shortUuid(one.uuid);
+                    charSelect.appendChild(option);
+                });
+            });
+            if (writable.length === 1) {
+                charSelect.value = '0';
+            }
+        }
+
+        probe.onTree = renderTree;
+        probe.onReading = showReading;
+
+        /* 清单：一行一个 UUID；`0x181d` 这种短写法补成 128 位 */
+        function servicesFromBox() {
+            var lines = String(servicesBox.value || '').split(/\r?\n/);
+            var list = [];
+            for (var i = 0; i < lines.length; i++) {
+                var line = lines[i].replace(/#.*$/, '').trim().toLowerCase();
+                if (!line) { continue; }
+                var short = /^(?:0x)?([0-9a-f]{4})$/.exec(line);
+                if (short) {
+                    line = '0000' + short[1] + '-0000-1000-8000-00805f9b34fb';
+                }
+                list.push(line);
+            }
+            return list;
+        }
+
+        servicesBox.value = lib.defaultServices.join('\n');
+
+        if (!lib.supported()) {
+            var why = lib.whyNotSupported();
+            support.className = 'error';
+            support.textContent = why;
+            box.setAttribute('data-ble-supported', 'N');
+            scanButton.disabled = true;
+            disconnectButton.disabled = true;
+            sendButton.disabled = true;
+            log(why);
+        } else {
+            box.setAttribute('data-ble-supported', 'Y');
+            support.textContent = '这个浏览器可以用蓝牙。';
+        }
+
+        scanButton.addEventListener('click', function () {
+            clear(tree);
+            tree.removeAttribute('data-ble-has-scale');
+            charSelect.value = '';
+            reading.textContent = '—';
+            reading.setAttribute('data-ble-reading', '');
+            say('正在连接…');
+            probe.connect(servicesFromBox()).then(function (services) {
+                say('已连上：' + services.length + ' 个服务', 'ok');
+            }).catch(function (error) {
+                var text = (error && error.message) || String(error);
+                say(text, 'error');
+                log(text);
+            });
+        });
+
+        disconnectButton.addEventListener('click', function () {
+            probe.disconnect();
+            say('已断开');
+            log('主动断开');
+        });
+
+        sendButton.addEventListener('click', function () {
+            var index = charSelect.value;
+            if (index === '') {
+                say('先选一个能写的特征值', 'error');
+                return;
+            }
+            var bytes;
+            try {
+                bytes = lib.parseHexInput(writeBox.value);
+            } catch (error) {
+                say((error && error.message) || String(error), 'error');
+                return;
+            }
+            probe.send(writable[Number(index)].object, bytes).then(function () {
+                say('已发出', 'ok');
+            }).catch(function (error) {
+                say((error && error.message) || String(error), 'error');
+            });
+        });
+    }());
+</script>

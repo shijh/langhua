@@ -1,0 +1,536 @@
+/*
+ * Copyright (C) 2010-2026 Tianjin Langhua Ltd.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
+ * 蓝牙低功耗（BLE）探测：把一台设备的 GATT 树列出来，订阅所有能推送的特征值，把收到的原始字节
+ * 按十六进制 / ASCII 打出来；认得出标准体重秤（0x181D / 0x2A9D）时顺便把读数算成 kg。
+ *
+ * 为什么先做探测、不写死某个型号：体重秤的协议各家不同——标准体重秤服务只有少数几家在用，
+ * 国产称重模块多半是厂商自定义服务（常见 fff0 / ffe0 / Nordic 透传），帧格式没人能凭空猜出来。
+ * 所以第一步是把「它有什么服务、推什么字节」看清楚，验通了再固化成正式功能（这和标签机
+ * niimbot.js 的路子一样：先诊断，后成型）。
+ *
+ * 与 niimbot.js 一样：纯 ES5、无第三方依赖、不碰服务端。
+ */
+(function (root) {
+    'use strict';
+
+    /**
+     * Chrome 只把 `optionalServices` 里列出来的服务交给页面（`acceptAllDevices: true` 时尤其如此），
+     * 所以先给它一张宽一点的清单。清单之外的服务的特征值页面根本拿不到，页面上可以手动补。
+     */
+    var DEFAULT_SERVICES = [
+        '00001800-0000-1000-8000-00805f9b34fb', // 通用访问
+        '00001801-0000-1000-8000-00805f9b34fb', // 通用属性
+        '00001809-0000-1000-8000-00805f9b34fb', // 体温计
+        '0000180a-0000-1000-8000-00805f9b34fb', // 设备信息（型号、序列号在这儿）
+        '0000180f-0000-1000-8000-00805f9b34fb', // 电池
+        '0000181b-0000-1000-8000-00805f9b34fb', // 体成分
+        '0000181c-0000-1000-8000-00805f9b34fb', // 用户数据
+        '0000181d-0000-1000-8000-00805f9b34fb', // 体重秤（标准）
+        '00001826-0000-1000-8000-00805f9b34fb', // 健身机
+        '0000ff00-0000-1000-8000-00805f9b34fb', // 以下都是厂商自定义的常用号段
+        '0000ff10-0000-1000-8000-00805f9b34fb',
+        '0000ffa0-0000-1000-8000-00805f9b34fb',
+        '0000ffb0-0000-1000-8000-00805f9b34fb',
+        '0000ffd0-0000-1000-8000-00805f9b34fb',
+        '0000ffe0-0000-1000-8000-00805f9b34fb',
+        '0000ffe5-0000-1000-8000-00805f9b34fb',
+        '0000fff0-0000-1000-8000-00805f9b34fb',
+        '0000fff7-0000-1000-8000-00805f9b34fb',
+        '0000fff8-0000-1000-8000-00805f9b34fb',
+        '6e400001-b5a3-f393-e0a9-e50e24dcca9e'  // Nordic UART（很多透传模块用它）
+    ];
+
+    /** 认得出来的服务，页面上显示中文，省得对着 16 位数字猜。 */
+    var KNOWN_SERVICES = {
+        '00001800-0000-1000-8000-00805f9b34fb': '通用访问',
+        '00001801-0000-1000-8000-00805f9b34fb': '通用属性',
+        '00001805-0000-1000-8000-00805f9b34fb': '当前时间',
+        '00001809-0000-1000-8000-00805f9b34fb': '体温计',
+        '0000180a-0000-1000-8000-00805f9b34fb': '设备信息',
+        '0000180f-0000-1000-8000-00805f9b34fb': '电池',
+        '0000181b-0000-1000-8000-00805f9b34fb': '体成分',
+        '0000181c-0000-1000-8000-00805f9b34fb': '用户数据',
+        '0000181d-0000-1000-8000-00805f9b34fb': '体重秤（标准）',
+        '0000181e-0000-1000-8000-00805f9b34fb': '绑定管理',
+        '00001826-0000-1000-8000-00805f9b34fb': '健身机',
+        '6e400001-b5a3-f393-e0a9-e50e24dcca9e': 'Nordic 透传'
+    };
+
+    var WEIGHT_SCALE_SERVICE = '0000181d-0000-1000-8000-00805f9b34fb';
+    var WEIGHT_MEASUREMENT = '00002a9d-0000-1000-8000-00805f9b34fb';
+    var BODY_COMPOSITION_MEASUREMENT = '00002a9e-0000-1000-8000-00805f9b34fb';
+
+    /** 每个特征值最多留这么多字节（文本帧会分几包到，认数字要在拼起来的缓冲里找）。 */
+    var MAX_BUFFER = 64;
+
+    var PROPERTY_ORDER = ['read', 'write', 'writeWithoutResponse', 'notify', 'indicate',
+        'broadcast', 'authenticatedSignedWrites', 'reliableWrite', 'writableAuxiliaries'];
+
+    function sleep(ms) {
+        return new Promise(function (resolve) {
+            setTimeout(resolve, ms);
+        });
+    }
+
+    function messageOf(error) {
+        return String((error && error.message) || error || '');
+    }
+
+    /** 把 DataView / Uint8Array / ArrayBuffer / 普通数组一律变成 0..255 的数组。 */
+    function bytesOf(value) {
+        if (!value) {
+            return [];
+        }
+        if (typeof Uint8Array !== 'undefined' && value instanceof Uint8Array) {
+            return Array.prototype.slice.call(value);
+        }
+        if (typeof ArrayBuffer !== 'undefined' && value instanceof ArrayBuffer) {
+            return Array.prototype.slice.call(new Uint8Array(value));
+        }
+        if (typeof value.getUint8 === 'function' && typeof value.byteLength === 'number') {
+            var out = [];
+            for (var i = 0; i < value.byteLength; i++) {
+                out.push(value.getUint8(i));
+            }
+            return out;
+        }
+        var list = [];
+        for (var j = 0; j < value.length; j++) {
+            list.push(value[j] & 0xFF);
+        }
+        return list;
+    }
+
+    function hexOf(bytes) {
+        var text = '';
+        for (var i = 0; i < bytes.length; i++) {
+            var one = bytes[i] & 0xFF;
+            text += (one < 16 ? '0' : '') + one.toString(16);
+        }
+        return text;
+    }
+
+    /** 可打印的字符照原样，其余画成 `.`——文本帧一眼就认出来了。 */
+    function asciiOf(bytes) {
+        var text = '';
+        for (var i = 0; i < bytes.length; i++) {
+            var one = bytes[i] & 0xFF;
+            text += (one >= 32 && one <= 126) ? String.fromCharCode(one) : '.';
+        }
+        return text;
+    }
+
+    /**
+     * 把一包字节当文本读：全是 ASCII 就照原样，出现高位字节时试着按 UTF-8 解（秤推中文单位时
+     * 才有用），解不开再退回 {@link asciiOf} 的 `.` 写法。
+     */
+    function textOf(bytes) {
+        var hasHigh = false;
+        for (var i = 0; i < bytes.length; i++) {
+            if ((bytes[i] & 0xFF) > 127) {
+                hasHigh = true;
+                break;
+            }
+        }
+        if (!hasHigh) {
+            return asciiOf(bytes);
+        }
+        if (typeof TextDecoder !== 'undefined') {
+            try {
+                return new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(bytes));
+            } catch (notUtf8) {
+                return asciiOf(bytes);
+            }
+        }
+        return asciiOf(bytes);
+    }
+
+    /** Bluetooth 的 16 位短 UUID 都长成 0000xxxx-0000-1000-8000-00805f9b34fb，显示时只留 xxxx。 */
+    function shortUuid(uuid) {
+        var text = String(uuid || '').toLowerCase();
+        var match = /^0000([0-9a-f]{4})-0000-1000-8000-00805f9b34fb$/.exec(text);
+        return match ? match[1] : text;
+    }
+
+    function serviceNameOf(uuid) {
+        return KNOWN_SERVICES[String(uuid || '').toLowerCase()] || '';
+    }
+
+    function isScaleService(uuid) {
+        return String(uuid || '').toLowerCase() === WEIGHT_SCALE_SERVICE;
+    }
+
+    function propertyText(properties) {
+        var text = [];
+        var props = properties || {};
+        for (var i = 0; i < PROPERTY_ORDER.length; i++) {
+            if (props[PROPERTY_ORDER[i]]) {
+                text.push(PROPERTY_ORDER[i]);
+            }
+        }
+        return text.join(' ');
+    }
+
+    function round3(value) {
+        return Math.round(value * 1000) / 1000;
+    }
+
+    /**
+     * 标准体重秤的测量帧（0x2A9D）。
+     *
+     * 字节：flags(1) + 重量(2，小端) [+ 时间戳(7)] [+ 用户号(1)] [+ BMI(2) + 身高(2)]。
+     * flags 的 bit0 是单位：0 = 公制（分辨率 0.005 kg），1 = 英制（0.01 lb）。
+     *
+     * @param {Array} bytes 收到的字节
+     * @return {Object} `{value, unit, source, detail}`，帧太短时返回 null
+     */
+    function parseWeightScale(bytes) {
+        if (!bytes || bytes.length < 3) {
+            return null;
+        }
+        var flags = bytes[0] & 0xFF;
+        var raw = (bytes[1] & 0xFF) | ((bytes[2] & 0xFF) << 8);
+        var imperial = (flags & 0x01) === 1;
+        var value = imperial ? raw * 0.01 : raw * 0.005;
+        var detail = 'flags=0x' + flags.toString(16) + '，原始值=' + raw;
+        if (flags & 0x02) {
+            detail += '，带时间戳';
+        }
+        if (flags & 0x04) {
+            detail += '，带用户号';
+        }
+        if (flags & 0x08) {
+            detail += '，带身高与 BMI';
+        }
+        return {
+            value: round3(value),
+            unit: imperial ? 'lb' : 'kg',
+            source: '标准体重秤（0x181D / 0x2A9D）',
+            detail: detail
+        };
+    }
+
+    /**
+     * 从字节流里认读数：很多秤（尤其透传模块）推的是文本帧，例如
+     * `ST,GS,+  1.234kg`、`US,GS,+00.500 kg`、`1.234KG`。这里只做“数字 + 单位”的扫描，
+     * 认不出就返回 null——猜不出来时宁可让人看原始字节。
+     *
+     * @param {Array} bytes 拼起来的字节缓冲
+     * @return {Object} `{value, unit, source, detail}` 或 null
+     */
+    function guessReading(bytes) {
+        var text = textOf(bytes);
+        var match = /(-?\d+(?:[.,]\d+)?)\s*(kg|公斤|千克|lbs|lb|g|克|斤)/i.exec(text);
+        if (!match) {
+            return null;
+        }
+        var value = parseFloat(String(match[1]).replace(',', '.'));
+        var unit = String(match[2]).toLowerCase();
+        if (unit === 'g' || unit === '克') {
+            value = value / 1000;
+            unit = 'kg';
+        } else if (unit === '斤') {
+            value = value / 2;
+            unit = 'kg';
+        } else if (unit === '公斤' || unit === '千克') {
+            unit = 'kg';
+        } else if (unit === 'lbs') {
+            unit = 'lb';
+        }
+        if (!isFinite(value)) {
+            return null;
+        }
+        return {
+            value: round3(value),
+            unit: unit,
+            source: '从文本里认出的读数',
+            detail: '文本：' + text.replace(/\s+/g, ' ').trim()
+        };
+    }
+
+    /**
+     * 一帧数据怎么读：标准体重秤按规范解，其余一律先看是不是文本帧。
+     *
+     * @param {String} uuid 特征值 UUID
+     * @param {Array} packet 这一包字节
+     * @param {Array} buffer 这个特征值上拼起来的缓冲（文本帧会分几包到）
+     * @return {Object} 读数或 null
+     */
+    function parseReading(uuid, packet, buffer) {
+        var id = String(uuid || '').toLowerCase();
+        if (id === WEIGHT_MEASUREMENT) {
+            var measured = parseWeightScale(packet);
+            if (measured) {
+                return measured;
+            }
+        }
+        if (id === BODY_COMPOSITION_MEASUREMENT) {
+            return null;
+        }
+        return guessReading(buffer || packet);
+    }
+
+    /** 页面上那个「发一条命令」框：`01`、`01 1b 07`、`0x01,0x1b` 都认（一个字节写两位）。 */
+    function parseHexInput(text) {
+        var raw = String(text || '').replace(/0x/gi, ' ').replace(/[,;|]+/g, ' ').trim();
+        if (!raw) {
+            throw new Error('没有要发的字节');
+        }
+        var parts = raw.split(/\s+/);
+        var bytes = [];
+        for (var i = 0; i < parts.length; i++) {
+            if (!/^[0-9a-fA-F]{1,2}$/.test(parts[i])) {
+                throw new Error('「' + parts[i] + '」不是十六进制字节（一个字节写两位）');
+            }
+            bytes.push(parseInt(parts[i], 16));
+        }
+        return bytes;
+    }
+
+    /** 这台浏览器能不能用蓝牙：要有 Web Bluetooth，且页面是安全上下文（https 或 localhost）。 */
+    function supported() {
+        return typeof root.navigator !== 'undefined'
+            && !!root.navigator.bluetooth
+            && root.isSecureContext !== false;
+    }
+
+    /** 不能用的原因，直接给页面显示（中文）。 */
+    function whyNotSupported() {
+        if (typeof root.navigator === 'undefined' || !root.navigator.bluetooth) {
+            return '这个浏览器没有蓝牙接口：请用电脑上的 Chrome 或 Edge 打开本页'
+                + '（手机自带浏览器、微信内置浏览器、Firefox、Safari 都不支持 Web Bluetooth）。';
+        }
+        if (root.isSecureContext === false) {
+            return '这个地址不是安全上下文，浏览器不给用蓝牙。请改用 http://localhost:端口 打开'
+                + '（自签证书的 https 被浏览器当成不安全），例如 http://localhost:8095/mfg/control/scaleProbe';
+        }
+        return '';
+    }
+
+    /**
+     * 一台设备。
+     *
+     * @param {function} log 进度回调，收一行中文
+     */
+    function Probe(log) {
+        this.log = log || function () {};
+        this.device = null;
+        this.services = [];
+        this.buffers = {};
+        this.onTree = null;
+        this.onReading = null;
+    }
+
+    Probe.prototype.supported = supported;
+    Probe.prototype.whyNotSupported = whyNotSupported;
+
+    /**
+     * 弹系统设备列表、连 GATT、把服务和特征值列出来。
+     *
+     * @param {Array} serviceUuids 允许访问的服务（不传就用 {@link DEFAULT_SERVICES}）
+     * @return {Promise} 解析成服务清单
+     */
+    Probe.prototype.connect = function (serviceUuids) {
+        var self = this;
+        if (!supported()) {
+            return Promise.reject(new Error(whyNotSupported()));
+        }
+        var optional = (serviceUuids && serviceUuids.length) ? serviceUuids : DEFAULT_SERVICES;
+        self.log('正在打开系统的蓝牙设备列表…（秤要先上电 / 踩一下，让它开始广播）');
+        return root.navigator.bluetooth.requestDevice({
+            acceptAllDevices: true,
+            optionalServices: optional
+        }).then(function (device) {
+            self.device = device;
+            self.log('已选择：' + (device.name || '(没有名字)'));
+            device.addEventListener('gattserverdisconnected', function () {
+                self.device = null;
+                self.log('连接断了（秤休眠、超出范围，或被手机 App 抢走）。要接着试就再点一次「搜索」');
+            });
+            return device.gatt.connect();
+        }).then(function (server) {
+            self.log('已连上 GATT，开始列服务…');
+            return server.getPrimaryServices();
+        }).then(function (services) {
+            var rows = [];
+            var chain = Promise.resolve();
+            services.forEach(function (service) {
+                chain = chain.then(function () {
+                    var row = { uuid: service.uuid, name: serviceNameOf(service.uuid), characteristics: [] };
+                    rows.push(row);
+                    return service.getCharacteristics().then(function (characteristics) {
+                        characteristics.forEach(function (one) {
+                            row.characteristics.push({
+                                uuid: one.uuid,
+                                properties: one.properties || {},
+                                object: one
+                            });
+                        });
+                    }).catch(function (error) {
+                        self.log('服务 ' + shortUuid(service.uuid) + ' 的特征值读不出来：' + messageOf(error));
+                    });
+                });
+            });
+            return chain.then(function () {
+                self.services = rows;
+                self.log('一共 ' + rows.length + ' 个服务：');
+                rows.forEach(function (row) {
+                    self.log('  ' + shortUuid(row.uuid) + (row.name ? '  ' + row.name : ''));
+                    row.characteristics.forEach(function (one) {
+                        self.log('      ' + shortUuid(one.uuid) + '  [' + propertyText(one.properties) + ']');
+                    });
+                });
+                if (self.onTree) {
+                    self.onTree(rows);
+                }
+                return rows;
+            });
+        }).catch(function (error) {
+            throw new Error(explain(error));
+        });
+    };
+
+    /** 订阅一个特征值的通知（notify / indicate），每收到一包就回调一次。 */
+    Probe.prototype.subscribe = function (characteristic) {
+        var self = this;
+        var one = characteristic;
+        if (!one || typeof one.startNotifications !== 'function') {
+            return Promise.reject(new Error('这个特征值不能订阅'));
+        }
+        one.addEventListener('characteristicvaluechanged', function (event) {
+            self.receive(one.uuid, bytesOf(event.target.value));
+        });
+        return one.startNotifications().then(function () {
+            self.log('已订阅 ' + shortUuid(one.uuid) + '，踩一下秤（或等它自己推）');
+        });
+    };
+
+    /** 收一包数据：打日志、拼缓冲、试着认出读数。 */
+    Probe.prototype.receive = function (uuid, bytes) {
+        var key = String(uuid || '').toLowerCase();
+        var buffer = (this.buffers[key] || []).concat(bytes);
+        if (buffer.length > MAX_BUFFER) {
+            buffer = buffer.slice(buffer.length - MAX_BUFFER);
+        }
+        this.buffers[key] = buffer;
+        this.log('← ' + shortUuid(uuid) + '  ' + hexOf(bytes) + '  |' + asciiOf(bytes) + '|'
+            + '  （' + bytes.length + ' 字节）');
+        var reading = parseReading(uuid, bytes, buffer);
+        if (reading && this.onReading) {
+            this.onReading(reading);
+        }
+        return reading;
+    };
+
+    /** 读一次（有些设备的重量只能读、不推送）。 */
+    Probe.prototype.read = function (characteristic) {
+        var self = this;
+        var one = characteristic;
+        if (!one || typeof one.readValue !== 'function') {
+            return Promise.reject(new Error('这个特征值不能读'));
+        }
+        return one.readValue().then(function (value) {
+            var bytes = bytesOf(value);
+            self.log('读 ' + shortUuid(one.uuid) + ' → ' + hexOf(bytes) + '  |' + asciiOf(bytes) + '|');
+            var buffer = self.buffers[String(one.uuid).toLowerCase()] || bytes;
+            var reading = parseReading(one.uuid, bytes, buffer);
+            if (reading && self.onReading) {
+                self.onReading(reading);
+            }
+            return bytes;
+        }).catch(function (error) {
+            self.log('读 ' + shortUuid(one.uuid) + ' 失败：' + messageOf(error));
+            throw error;
+        });
+    };
+
+    /** 往一个特征值写一串字节（有的秤要先收一条“开机 / 换单位”才会推数据）。 */
+    Probe.prototype.send = function (characteristic, bytes) {
+        var self = this;
+        var one = characteristic;
+        var properties = (one && one.properties) || {};
+        var done = null;
+        if (!one) {
+            return Promise.reject(new Error('先选一个特征值'));
+        }
+        if (properties.write && typeof one.writeValueWithResponse === 'function') {
+            done = one.writeValueWithResponse(new Uint8Array(bytes));
+        } else if (properties.write && typeof one.writeValue === 'function') {
+            done = one.writeValue(new Uint8Array(bytes));
+        } else if (properties.writeWithoutResponse && typeof one.writeValueWithoutResponse === 'function') {
+            done = one.writeValueWithoutResponse(new Uint8Array(bytes));
+        }
+        if (!done) {
+            return Promise.reject(new Error('这个特征值不能写（' + shortUuid(one.uuid) + '）'));
+        }
+        return Promise.resolve(done).then(function () {
+            self.log('→ ' + shortUuid(one.uuid) + '  ' + hexOf(bytes) + '  |' + asciiOf(bytes) + '|');
+        });
+    };
+
+    /** 主动断开（秤一般自己会断，但连着不放会让下一次选不上它）。 */
+    Probe.prototype.disconnect = function () {
+        if (this.device && this.device.gatt) {
+            try {
+                this.device.gatt.disconnect();
+            } catch (ignore) {
+                // 本来就断了
+            }
+        }
+        this.device = null;
+        this.services = [];
+        this.buffers = {};
+    };
+
+    /** Chrome 的原话对着工位上的人说不通，翻成人话。 */
+    function explain(error) {
+        var text = messageOf(error);
+        if (/User cancelled|chooser/i.test(text)) {
+            return '这次没有选设备（弹框被取消或关掉了）。再点一次「搜索蓝牙设备」。';
+        }
+        if (/No Services|SecurityError/i.test(text)) {
+            return '这台设备上没被允许访问任何服务：把它的服务 UUID 加进页面上的清单，再连一次。'
+                + '（浏览器原话：' + text + '）';
+        }
+        if (/GATT Server is disconnected|NetworkError|not found/i.test(text)) {
+            return '蓝牙通道没接上：秤可能正被手机 App 或另一个标签页连着，或者刚上电还没准备好。'
+                + '把那边断开、等两秒再点一次。（浏览器原话：' + text + '）';
+        }
+        return '连不上：' + text;
+    }
+
+    root.mfgBleProbe = {
+        Probe: Probe,
+        defaultServices: DEFAULT_SERVICES,
+        supported: supported,
+        whyNotSupported: whyNotSupported,
+        hexOf: hexOf,
+        asciiOf: asciiOf,
+        textOf: textOf,
+        shortUuid: shortUuid,
+        serviceNameOf: serviceNameOf,
+        isScaleService: isScaleService,
+        propertyText: propertyText,
+        bytesOf: bytesOf,
+        parseWeightScale: parseWeightScale,
+        guessReading: guessReading,
+        parseReading: parseReading,
+        parseHexInput: parseHexInput,
+        sleep: sleep
+    };
+}(typeof window !== 'undefined' ? window : this));
