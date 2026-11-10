@@ -56,12 +56,13 @@
     <p id="bleBytes" class="ble-bytes" data-ble-bytes="">还没有收到数据：连上以后秤一般每隔一秒推一包。</p>
     <p>
         对照：秤上显示
-        <input type="number" id="bleTarget" step="0.1" min="0" size="8" placeholder="例如 123.4" data-ble-target="1"/>
+        <input type="number" id="bleTarget" step="0.1" size="8" placeholder="例如 -14.5" data-ble-target="1"/>
         <select id="bleUnit" data-ble-unit="1">
             <option value="g" selected>克（g）</option>
             <option value="oz">盎司（oz）</option>
         </select>
-        <span class="hint">（填上它，表里对得上的那一行会打 ★——那就是重量所在的字节与单位）</span>
+        <span class="hint">（填上它，表里对得上的那一行会打 ★；<b>负数照填</b>，重量按绝对值比，
+            负号在状态字节里——这台秤实测是第 4 字节的最高位：`01` → `81`）</span>
     </p>
     <div id="bleWindows" class="ble-windows" data-ble-windows="1"></div>
     <p id="bleVerdict" class="ble-verdict" data-ble-verdict=""></p>
@@ -367,7 +368,7 @@
         /* 结论行：直接说出“重量在哪两个字节、怎么读”，不用再对着十六进制看 */
         function showVerdict(found) {
             if (!verdictLine) { return; }
-            if (!(targetValue > 0)) {
+            if (!(Math.abs(targetValue) > 0)) {
                 verdictLine.className = 'ble-verdict';
                 verdictLine.textContent = '';
                 verdictLine.removeAttribute('data-ble-verdict');
@@ -383,10 +384,13 @@
             var raw = found.match.order === '大端' ? found.row.big : found.row.little;
             var unitText = targetUnit === 'oz' ? ' oz' : ' g';
             var shown = found.match.value.toFixed(targetUnit === 'oz' ? 2 : 1) + unitText;
+            var signNote = targetValue < 0
+                ? '（对照是负值，重量按绝对值算；负号在状态字节的高位里——实测第 4 字节 `01` → `81`）'
+                : '';
             verdictLine.className = 'ble-verdict ok';
             verdictLine.textContent = '★ 重量在位置 ' + found.row.offset + '（' + found.row.raw + '）：'
                 + found.match.order + '序、' + found.match.scale + ' → ' + shown
-                + '（原值 ' + raw + '）';
+                + '（原值 ' + raw + '）' + signNote;
             verdictLine.setAttribute('data-ble-verdict', found.row.offset + ' ' + found.match.order
                 + ' ' + found.match.scale);
             /* 读法认出来了，上面的「当前读数」也照这一行写（0x181D 那一路另有解析） */

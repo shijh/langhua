@@ -305,13 +305,17 @@
      * 两种端序、两种单位都要试——这台桌面秤实测是**大端**（`00 91` 大端 = 145 = 14.5 g），
      * 只试小端会一行都对不上。
      *
+     * **负值按绝对值比**：去皮之后的 −14.5 g 里，重量那两个字节仍是 145（绝对值），
+     * 负号在状态字节的高位（实测第 4 字节 `01` → `81`），不在这两个字节里。
+     *
      * @param {Object} row {@link byteWindows} 的一行
-     * @param {Number} value 秤上显示的数字
+     * @param {Number} value 秤上显示的数字（可以是负数）
      * @param {String} unit `g` 或 `oz`
      * @return {Object} `{order, scale, value}`，对不上时返回 null
      */
     function matchWindow(row, value, unit) {
-        if (!row || !(value > 0)) {
+        var target = Math.abs(Number(value));
+        if (!row || !(target > 0) || !isFinite(target)) {
             return null;
         }
         var list;
@@ -331,7 +335,7 @@
             ];
         }
         for (var i = 0; i < list.length; i++) {
-            if (Math.abs(list[i].value - value) <= list[i].tol) {
+            if (Math.abs(list[i].value - target) <= list[i].tol) {
                 return { order: list[i].order, scale: list[i].scale, value: list[i].value };
             }
         }
