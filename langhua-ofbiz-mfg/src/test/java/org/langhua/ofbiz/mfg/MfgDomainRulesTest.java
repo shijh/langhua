@@ -246,6 +246,20 @@ public class MfgDomainRulesTest {
     }
 
     @Test
+    public void weighsOnlyThePartsMeasuredInGrams() {
+        // a part measured in grams is the only one the scale may fill; pieces, reels and metres are
+        // counted by hand, and so is a part nobody filled in (Step 320)
+        assertTrue(MfgStockServices.weighsByWeight(MfgConstants.UOM_GRAM));
+        assertTrue(MfgStockServices.weighsByWeight("g"));
+        assertTrue(MfgStockServices.weighsByWeight(" Gram "));
+        assertFalse(MfgStockServices.weighsByWeight(MfgConstants.UOM_PIECE));
+        assertFalse(MfgStockServices.weighsByWeight("\u76d8"));
+        assertFalse(MfgStockServices.weighsByWeight("\u7c73"));
+        assertFalse(MfgStockServices.weighsByWeight(null));
+        assertFalse(MfgStockServices.weighsByWeight("   "));
+    }
+
+    @Test
     public void picksTheMovementTypeFromTheReason() {
         // what left the stock is booked out, what came back in is booked in
         assertEquals(MfgConstants.MOVE_SCRAP, MfgStockLedger.movementTypeOfReason(MfgConstants.REASON_LOST));

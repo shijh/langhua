@@ -129,7 +129,7 @@
     <fieldset>
         <legend>手工登一笔（报废 / 退料 / 调整）</legend>
         <form method="post" action="/mfg/control/inventoryMove" id="moveForm">
-            <input type="hidden" name="componentCode" value="${(lr.componentCode)!''}"/>
+            <input type="hidden" name="componentCode" id="moveComponent" value="${(lr.componentCode)!''}"/>
             <p>
                 批次 <input type="text" name="lotId" size="16" value="${(lr.lotId)!''}" placeholder="LOT-yyMMdd-NN"/>
                 原因
@@ -151,8 +151,8 @@
                     <option value="MFG_MOVE_RECEIPT">补入库</option>
                     <option value="MFG_MOVE_ADJUST">调整（可填负数）</option>
                 </select>
-                数量 <input type="text" name="qty" id="moveQty" size="8"/><#-- 按重量计量：点「称」连蓝牙秤，稳定后把克数填进这一格（Step 319） --><button
-                        type="button" class="secondary" data-weigh-target="moveQty"
+                数量 <input type="text" name="qty" id="moveQty" size="8"/><#-- 按克计量：点「称」连蓝牙秤，稳定后把克数填进这一格（Step 319） --><button
+                        type="button" class="secondary" data-weigh-target="moveQty" data-part-from="moveComponent"
                         title="用蓝牙称重：读数稳定 1.5 秒后把克数填进数量">称</button>
                 工单 <input type="text" name="workOrderId" size="14" placeholder="退料时填"/>
                 单号 <input type="text" name="referenceNo" size="12"/>

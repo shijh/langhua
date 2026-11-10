@@ -592,6 +592,18 @@ public final class MfgConstants {
     /** An attachment's note is a caption: its column is still a {@code description} (255 characters). */
     static final int MAX_ATTACHMENT_NOTE_CHARS = 255;
 
+    /**
+     * How a part is counted, kept in {@code MfgStockSetting.unitOfMeasure}: only a part measured in
+     * grams gets the 「称」 button, everything else (pieces, reels, metres) is counted by hand.
+     * A part without a setting is counted in pieces, so nothing has to be filled in to keep the old
+     * behaviour.
+     */
+    public static final String UOM_GRAM = "克";
+    public static final String UOM_PIECE = "个";
+
+    /** The unit is a {@code short-varchar}; this is how long a word a person may type into it. */
+    static final int MAX_UOM_CHARS = 10;
+
     /** Biggest image accepted, in bytes. */
     public static final long IMAGE_MAX_BYTES = 4L * 1024L * 1024L;
 

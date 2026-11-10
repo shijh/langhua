@@ -453,10 +453,10 @@
         <form method="post" action="/mfg/control/issueSave">
             <input type="hidden" name="workOrderId" value="${wo.workOrderId}"/>
             <p>
-                元件料号 <input type="text" name="componentCode" size="16" placeholder="如 U1-BT5-SOC"/>
+                元件料号 <input type="text" name="componentCode" id="issueComponent" size="16" placeholder="如 U1-BT5-SOC"/>
                 批次 <input type="text" name="lotId" size="14" placeholder="LOT-261020-01"/>
-                数量 <input type="text" name="qty" id="issueQty" size="6" value="1"/><#-- 按重量计量的料：点「称」连蓝牙秤，稳定后把克数填进这一格（Step 318） --><button
-                        type="button" class="secondary" data-weigh-target="issueQty"
+                数量 <input type="text" name="qty" id="issueQty" size="6" value="1"/><#-- 按克计量的料：点「称」连蓝牙秤，稳定后把克数填进这一格（Step 318） --><button
+                        type="button" class="secondary" data-weigh-target="issueQty" data-part-from="issueComponent"
                         title="用蓝牙称重：读数稳定 1.5 秒后把克数填进数量">称</button>
                 位号 <input type="text" name="designators" size="12" placeholder="可选"/>
                 <input type="submit" value="发料"/>

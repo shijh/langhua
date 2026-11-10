@@ -387,6 +387,21 @@
         <attribute name="lotCount" type="Integer" mode="OUT" optional="true"/>
         <attribute name="scanShotId" type="String" mode="OUT" optional="true"/>
         <attribute name="lots" type="java.util.List" mode="OUT" optional="true"/>
+        <attribute name="unitOfMeasure" type="String" mode="OUT" optional="true"/>
+        <attribute name="unitLabel" type="String" mode="OUT" optional="true"/>
+        <attribute name="weighs" type="java.lang.Boolean" mode="OUT" optional="true"/>
+    </service>
+    <service name="mfgPartUom" engine="java"
+            location="org.langhua.ofbiz.mfg.MfgStockServices" invoke="partUom"
+            auth="false" use-transaction="true">
+        <description>Reads, or writes, how one part is counted (奇 / 克): only a part measured in grams gets the 「称」 button</description>
+        <attribute name="componentCode" type="String" mode="IN" optional="true"/>
+        <attribute name="unitOfMeasure" type="String" mode="IN" optional="true"/>
+        <attribute name="userLogin" type="GenericValue" mode="IN" optional="true"/>
+        <attribute name="componentCode" type="String" mode="OUT" optional="true"/>
+        <attribute name="unitOfMeasure" type="String" mode="OUT" optional="true"/>
+        <attribute name="unitLabel" type="String" mode="OUT" optional="true"/>
+        <attribute name="weighs" type="java.lang.Boolean" mode="OUT" optional="true"/>
     </service>
     <service name="mfgPartShotOf" engine="java"
             location="org.langhua.ofbiz.mfg.MfgStockServices" invoke="partShotOf"

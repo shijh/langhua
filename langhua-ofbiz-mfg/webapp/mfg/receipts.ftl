@@ -93,9 +93,9 @@
                                         <img class="shot" data-line-shot="${l.scanShotId}" alt="订单截图里的商品图"
                                              src="/mfg/control/attachment?ownerTypeId=MFG_ATT_ORDER_SCAN&amp;ownerId=${l.scanShotId?url}&amp;thumb=1"/></#if></td>
                                     <td class="num"><input class="narrow" type="text" name="qty"
-                                            form="${lineForm}" value="${(l.qty)!0}"/><#-- 按重量计量的料：点「称」连蓝牙称，稳定 1.5 秒后把克数填进这一格（Step 315） --><button
-                                            type="button" class="secondary" data-weigh="${lineForm}"
-                                            title="用蓝牙称重：读数稳定 1.5 秒后把克数填进这一格">称</button></td>
+                                            form="${lineForm}" value="${(l.qty)!0}"/><#-- 只有按克计量的料才有「称」（Step 320）：个 / 盘 / 米 的料数就行，不称 --><#if (l.weighs)!false><button
+                                            type="button" class="secondary" data-weigh="${lineForm}" data-part="${l.componentCode!}"
+                                            title="用蓝牙称重：读数稳定 1.5 秒后把克数填进这一格">称</button></#if></td>
                                     <td class="num"><input class="narrow" type="text" name="unitPrice"
                                             form="${lineForm}" value="${((l.unitPrice)!0)?string("0.0000")}"/></td>
                                     <td class="num" data-goods-amount="${((l.goodsAmount)!0)?string("0.00")}">${((l.goodsAmount)!0)?string("0.00")}</td>

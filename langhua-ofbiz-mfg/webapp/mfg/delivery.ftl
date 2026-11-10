@@ -31,9 +31,7 @@
         </p>
         <p>
             或按工单自动选出货：工单 <input type="text" name="workOrderId" size="16" placeholder="WO-yyMMdd-NNN"/>
-            数量 <input type="text" name="qty" id="deliveryQty" size="5" placeholder="如 10"/><#-- 按重量计量的成品：点「称」连蓝牙秤（Step 319） --><button
-                    type="button" class="secondary" data-weigh-target="deliveryQty"
-                    title="用蓝牙称重：读数稳定 1.5 秒后把克数填进数量">称</button>
+            数量 <input type="text" name="qty" size="5" placeholder="如 10"/>
         </p>
         <p>
             SN 列表（可选，每行或用逗号分隔；不填则按上面的工单 + 数量自动选取未出货的 SN）
@@ -41,23 +39,8 @@
         <textarea name="sns" rows="4" cols="80" placeholder="ITMFG-261021-0001&#10;ITMFG-261021-0002"></textarea>
         <p><input type="submit" value="创建出货单"/></p>
     </form>
+    <#-- 这里的数量是「台数」（按 SN 出货），不是重量，所以没有「称」按钮（Step 320） -->
     <p class="hint">出货后 SN 状态变为 MFG_SHIPPED，出货日期即保修起算日。</p>
-    <p class="hint" id="deliveryWeighHint" data-weigh-hint="1">
-        <span id="deliveryWeighText">按重量计量的成品，点「称」用蓝牙秤读重量：读数稳定 1.5 秒后才采用，
-        把克数填进上面的数量。需要 Chrome / Edge，地址是 <code>http://localhost:端口</code>。</span>
-        <button type="button" class="secondary" id="deliveryWeighAll" data-weigh-all="1" hidden>列出全部蓝牙设备</button>
-    </p>
-    <#-- 称重（Step 319）：接线全在 js/scale.js 的 weighButtons() 里 -->
-    <script src="/mfg/js/bleprobe.js?v=3"></script>
-    <script src="/mfg/js/scale.js?v=3"></script>
-    <script>
-    (function () {
-        var scale = window.mfgScale;
-        if (!scale) { return; }
-        scale.weighButtons({ hint: 'deliveryWeighHint', text: 'deliveryWeighText', all: 'deliveryWeighAll',
-            done: '点「创建出货单」才写进出货单' });
-    }());
-    </script>
 </fieldset>
 
 <h2>出货记录</h2>

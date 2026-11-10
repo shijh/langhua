@@ -938,6 +938,37 @@ OFBiz **硬件组装生产管理**插件（产品/BOM/工艺 → 工单 → 报�
     - 浏览器实测（测试实例）：出货单数量填 `516.7`（克帧）、手工登一笔填 `211.2`（7.45 oz 帧），
       提示分别写「点「创建出货单」才写进出货单」/「点「登记」才写进流水」。
     - 顺手改了措辞：`蓝牙称` → `蓝牙秤`（当“设备”讲时用秤，`蓝牙称重` 这个动作词保留）。
+  - **Step 320：个的不用称、克的才称（计量方式记在料号上）**（用户：「单位是个，也不影响称重吧？」→
+    讨论后定「个的不用称，克的才秤」，称重数数与拍照数数**先不做**）：
+    - **存在哪**：`MfgStockSetting.unitOfMeasure`（这张表本来就是按料号的档案，单位字段一直在，
+      库存页的「安全库存 / 料号档案」表单早就能填）。值就是 **`克`** / **`个`**（`MfgConstants.UOM_GRAM` /
+      `UOM_PIECE`，也认 `g` / `gram`）；**空值或别的字（盘 / 米…）一律按个算**，所以老数据不用补。
+    - 判定只有一份：`MfgStockServices.weighsByWeight(String)`，单测钉住（`weighsOnlyThePartsMeasuredInGrams`）。
+    - **页面**：元件资料页（`partDocs`）多一块「计量方式」（按个 / 按克 + 保存），表头那一列也写当前值；
+      库存页的单位输入框提示改成「写「克」才有称重按钮」。
+    - **到货单明细**：`mfgPurchaseReceiptList` 用**一次** `unitOfMeasureByComponent` 查询，给每行塞
+      `weighs`，模板 `<#if (l.weighs)!false>` 才渲染「称」按钮（按钮上带 `data-part="<料号>"`）。
+    - **手填料号的地方**（工单「登记发料」、库存「手工登一笔」）页面上判不出来，所以**点的时候问服务**：
+      `js/scale.js` 的 `weighButtons` 先 `GET /mfg/control/partUom?componentCode=…`，`weighs` 为假就
+      「X 是按「个」计量的，不用称（要按克称，去它的「资料」页把计量方式改成按克）」并且**不弹蓝牙**；
+      料号来源两个属性：`data-part`（固定）/ `data-part-from="<输入框 id>"`（料号是手填的）。
+      查不到（接口失败）时**不拦人**，照老办法称。
+    - **出货单没有了「称」**：那里的数量是台数（按 SN 出货），不是重量——Step 319 接上去是错的，
+      现在连同提示与脚本一起删掉。
+    - 服务与事件：`mfgPartUom`（`servicedef/stock-services.xml`，读 / 写同一个服务，
+      `unitOfMeasure` 传空串就是清回按个），JSON 出口 `/mfg/control/partUom`（`MfgStockEvents.partUom`），
+      表单出口 `/mfg/control/partUomSave`（302 回 `partDocs`，带 `uomSaved=Y` 显示「已保存」）。
+      新类 `MfgStockEvents`（第一个库存页事件类）。
+    - **两个踩过的错**：① 在 `controller.xml` 里用了 `<#-- -->` 注释（那是 FreeMarker 的写法），
+      整份描述符解析失败、`ControlServlet.init()` 抛异常 → 所有页面 500；XML 注释是 `<!-- -->`。
+      ② 服务描述符里 `userLogin` 的 `type` 必须是 **`GenericValue`**（写 `raw` 会报
+      `Cannot find and load the class of type: raw`）。
+    - 验法：单测 **277**；`check-scale-page.ps1` **50 项**（测试实例；新增：出货单页没有 `data-weigh`、
+      元件资料页有 `data-part-uom-field`、**设成克 → 到货单那行出现 `data-part="<料号>"`**、
+      表单保存后回显 `data-uom-saved="1"`、清回按个后按钮消失；脚本用 `%E5%85%8B` 传中文，文件保持 ASCII）；
+      `smoke-dev-pages` 28/28。浏览器实测（测试实例）：料号填按个的料点「称」→ 提示「是按「个」计量的，
+      不用称」且 `requestDevice` **一次都没调**；在该料「资料」页改成按克并保存 → 到货单出现 1 个「称」、
+      工单里点「称」能弹设备列表；改回按个后按钮消失。三套实例已发版。
 
 
 ## 测试与巡检

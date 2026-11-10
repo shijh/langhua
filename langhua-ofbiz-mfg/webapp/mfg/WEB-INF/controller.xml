@@ -87,6 +87,23 @@
         <response name="success" type="view" value="partDocs"/>
     </request-map>
 
+    <!-- 计量方式（个 / 克）：只有按克计量的料才出现「称」按钮（Step 320） -->
+    <request-map uri="partUom">
+        <security https="true" auth="true"/>
+        <event type="java" path="org.langhua.ofbiz.mfg.MfgStockEvents" invoke="partUom"/>
+        <response name="success" type="none"/>
+    </request-map>
+
+    <request-map uri="partUomSave">
+        <security https="true" auth="true"/>
+        <event type="java" path="org.langhua.ofbiz.mfg.MfgStockEvents" invoke="partUomSave"/>
+        <response name="success" type="request-redirect" value="partDocs">
+            <redirect-parameter name="componentCode"/>
+            <redirect-parameter name="uomSaved"/>
+        </response>
+        <response name="error" type="view" value="partDocs"/>
+    </request-map>
+
     <request-map uri="stockMoves">
         <security https="true" auth="true"/>
         <response name="success" type="view" value="stockMoves"/>

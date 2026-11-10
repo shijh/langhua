@@ -20,6 +20,7 @@ import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -393,6 +394,9 @@ public final class MfgStockServices {
         result.put("availableQty", Double.valueOf(0.0));
         result.put("lotCount", Integer.valueOf(0));
         result.put("scanShotId", null);
+        result.put("unitOfMeasure", null);
+        result.put("unitLabel", MfgConstants.UOM_PIECE);
+        result.put("weighs", Boolean.FALSE);
         if (code == null) {
             return result;
         }
@@ -425,6 +429,12 @@ public final class MfgStockServices {
             result.put("availableQty", Double.valueOf(MfgSupport.round2(available)));
             result.put("lotCount", Integer.valueOf(lots.size()));
             result.put("scanShotId", pictureOf(shotByComponent(delegator), code));
+            // how the part is counted, which decides whether the pages offer the 「称」 button
+            GenericValue setting = settingOfPart(delegator, code);
+            String unit = setting == null ? null : MfgSupport.toText(setting.getString("unitOfMeasure"));
+            result.put("unitOfMeasure", unit);
+            result.put("unitLabel", unit == null ? MfgConstants.UOM_PIECE : unit);
+            result.put("weighs", Boolean.valueOf(weighsByWeight(unit)));
             return result;
         } catch (GenericEntityException e) {
             return ServiceUtil.returnError("读取元件资料失败：" + e.getMessage());
@@ -1200,6 +1210,125 @@ public final class MfgStockServices {
             return null;
         }
         return shots.get(pictureKey(componentCode));
+    }
+
+    /**
+     * Whether this part is measured on the scale. Only 「克」 (and the spellings {@code g} / {@code gram})
+     * are; a part counted in pieces, reels or metres, or a part nobody filled in, is not.
+     *
+     * <p>A part is counted by hand unless somebody says otherwise: the 「称」 button would otherwise
+     * sit on every row of every page, and filling the grams of a part counted in pieces into its
+     * quantity would be wrong (Step 320).
+     *
+     * @param unitOfMeasure the text kept in {@code MfgStockSetting.unitOfMeasure}, may be null
+     * @return {@code true} when the quantity of this part comes from a scale
+     */
+    public static boolean weighsByWeight(String unitOfMeasure) {
+        String text = MfgSupport.toText(unitOfMeasure);
+        if (text == null) {
+            return false;
+        }
+        String lower = text.toLowerCase(java.util.Locale.ROOT);
+        return MfgConstants.UOM_GRAM.equals(text) || "g".equals(lower)
+                || "gram".equals(lower) || "grams".equals(lower);
+    }
+
+    /**
+     * The unit of every part that has a master record, keyed by {@link #pictureKey}.
+     *
+     * <p>One query per page, like {@code shotByComponent}: the rows of a list must not go looking for
+     * their own part in the middle of a loop.
+     *
+     * @param delegator the delegator
+     * @return part key to the text of its unit, empty map when nothing was filled in yet
+     * @throws GenericEntityException when the settings cannot be read
+     */
+    public static Map<String, String> unitOfMeasureByComponent(Delegator delegator)
+            throws GenericEntityException {
+        Map<String, String> units = new HashMap<>();
+        for (GenericValue setting : EntityQuery.use(delegator).from("MfgStockSetting").queryList()) {
+            String text = MfgSupport.toText(setting.getString("unitOfMeasure"));
+            if (text != null) {
+                units.put(pictureKey(setting.getString("componentCode")), text);
+            }
+        }
+        return units;
+    }
+
+    /**
+     * Reads or writes the unit of one part. The unit decides whether the 「称」 button shows up on the
+     * pages that book this part (see {@link #weighsByWeight}), so the same service both answers and
+     * saves: the button asks it right before it opens the Bluetooth picker.
+     *
+     * @param dctx the dispatch context
+     * @param context service context, see {@code servicedef/stock-services.xml#mfgPartUom}; when
+     *        {@code unitOfMeasure} is present the unit is written first (an empty value clears it,
+     *        which means "counted by hand")
+     * @return the service result containing {@code componentCode}, {@code unitOfMeasure} and
+     *         {@code weighs}
+     */
+    public static Map<String, Object> partUom(DispatchContext dctx, Map<String, ? extends Object> context) {
+        Delegator delegator = dctx.getDelegator();
+        String componentCode = MfgSupport.toText(context.get("componentCode"));
+        if (componentCode == null) {
+            return ServiceUtil.returnError("componentCode is required");
+        }
+        Map<String, Object> result = ServiceUtil.returnSuccess();
+        try {
+            GenericValue setting = settingOfPart(delegator, componentCode);
+            if (context.containsKey("unitOfMeasure")) {
+                String denied = MfgSecurity.permissionProblem(dctx, context, MfgConstants.PERM_STOCK);
+                if (denied != null) {
+                    return ServiceUtil.returnError(denied);
+                }
+                String text = MfgSupport.toText(context.get("unitOfMeasure"));
+                if (text != null && text.length() > MfgConstants.MAX_UOM_CHARS) {
+                    return ServiceUtil.returnError("单位最长 " + MfgConstants.MAX_UOM_CHARS + " 个字符（现在 "
+                            + text.length() + " 个）");
+                }
+                if (setting == null) {
+                    setting = delegator.makeValue("MfgStockSetting");
+                    setting.set("componentCode", componentCode);
+                    setting.set("unitOfMeasure", text);
+                    delegator.create(setting);
+                } else {
+                    // only this one field: the safety stock on the same row must not be wiped
+                    setting.set("unitOfMeasure", text);
+                    delegator.store(setting);
+                }
+            }
+            String unit = setting == null ? null : MfgSupport.toText(setting.getString("unitOfMeasure"));
+            result.put("componentCode", componentCode);
+            result.put("unitOfMeasure", unit);
+            result.put("unitLabel", unit == null ? MfgConstants.UOM_PIECE : unit);
+            result.put("weighs", Boolean.valueOf(weighsByWeight(unit)));
+            return result;
+        } catch (GenericEntityException e) {
+            return ServiceUtil.returnError("读取计量方式失败：" + e.getMessage());
+        }
+    }
+
+    /**
+     * The master record of one part, matching the number ignoring case like every other part lookup.
+     *
+     * @param delegator the delegator
+     * @param componentCode the part number
+     * @return the record, null when the part has none
+     * @throws GenericEntityException when the settings cannot be read
+     */
+    static GenericValue settingOfPart(Delegator delegator, String componentCode) throws GenericEntityException {
+        GenericValue setting = EntityQuery.use(delegator).from("MfgStockSetting")
+                .where("componentCode", componentCode).queryFirst();
+        if (setting != null) {
+            return setting;
+        }
+        String wanted = pictureKey(componentCode);
+        for (GenericValue one : EntityQuery.use(delegator).from("MfgStockSetting").queryList()) {
+            if (wanted.equals(pictureKey(one.getString("componentCode")))) {
+                return one;
+            }
+        }
+        return null;
     }
 
     /**

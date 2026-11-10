@@ -518,6 +518,8 @@ public final class MfgPurchaseServices {
         result.put("freightShare", Double.valueOf(0.0));
         try {
             Map<String, List<Map<String, Object>>> linesOf = new LinkedHashMap<>();
+            // how each part is counted: one query for the whole page, then a lookup per line
+            Map<String, String> units = MfgStockServices.unitOfMeasureByComponent(delegator);
             for (GenericValue line : EntityQuery.use(delegator).from("MfgPurchaseReceiptLine").queryList()) {
                 String id = line.getString("receiptId");
                 List<Map<String, Object>> lines = linesOf.get(id);
@@ -525,7 +527,11 @@ public final class MfgPurchaseServices {
                     lines = new ArrayList<>();
                     linesOf.put(id, lines);
                 }
-                lines.add(toReceiptLineMap(line));
+                Map<String, Object> map = toReceiptLineMap(line);
+                // only a part measured in grams gets the 「称」 button on its row (Step 320)
+                map.put("weighs", Boolean.valueOf(MfgStockServices.weighsByWeight(
+                        units.get(MfgStockServices.pictureKey(line.getString("componentCode"))))));
+                lines.add(map);
             }
             List<Map<String, Object>> rows = new ArrayList<>();
             boolean withVoid = "Y".equalsIgnoreCase(MfgSupport.toText(context.get("includeVoid")));

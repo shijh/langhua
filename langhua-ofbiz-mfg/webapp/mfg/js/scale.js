@@ -206,6 +206,43 @@
             return formId ? document.querySelector('input[name="qty"][form="' + formId + '"]') : null;
         }
 
+        /** 这一行是哪个料号：`data-part`（固定）或 `data-part-from`（读那个输入框，料号是手填的）。 */
+        function partOf(button) {
+            var fixed = button.getAttribute('data-part');
+            if (fixed) {
+                return fixed;
+            }
+            var from = button.getAttribute('data-part-from');
+            if (!from) {
+                return '';
+            }
+            var field = document.getElementById(from);
+            return field ? String(field.value || '').trim() : '';
+        }
+
+        /**
+         * 这个料该不该称：只有按「克」计量的料才称（个 / 盘 / 米 都数，不称）。
+         *
+         * 手填料号的地方（工单发料、手工登一笔）只能在点的时候问服务；查不到就不拦人（照老办法称）。
+         * @return {Promise} 解析成 true 表示可以称
+         */
+        function weighsByWeight(code) {
+            if (!code) {
+                return Promise.resolve(true);
+            }
+            return fetch('/mfg/control/partUom?componentCode=' + encodeURIComponent(code),
+                { credentials: 'same-origin' })
+                .then(function (answer) {
+                    return answer.ok ? answer.json() : null;
+                })
+                .then(function (body) {
+                    return !body || body.weighs !== false;
+                })
+                .catch(function () {
+                    return true;
+                });
+        }
+
         /** 开始称一次：prefix 为空 = 列出全部蓝牙设备（名字没命中时的退路）。 */
         function start(input, button, prefix) {
             abandoned = false;
@@ -279,7 +316,20 @@
                 say('这一格的输入框找不到了，刷新一次页面再试', 'error');
                 return;
             }
-            start(input, button, NAME_PREFIX);
+            var code = partOf(button);
+            if (!code) {
+                start(input, button, NAME_PREFIX);
+                return;
+            }
+            /* 先确认这个料是按克计量的：个 / 盘 / 米 的料不该称（Step 320） */
+            say('正在确认 ' + code + ' 是不是按克计量…');
+            weighsByWeight(code).then(function (ok) {
+                if (!ok) {
+                    say(code + ' 是按「个」计量的，不用称（要按克称，去它的「资料」页把计量方式改成按克）', 'error');
+                    return;
+                }
+                start(input, button, NAME_PREFIX);
+            });
         });
 
         return { stop: stop, say: say };

@@ -93,13 +93,14 @@
         <p>
             料号 <input type="text" name="componentCode" size="14" placeholder="必填"/>
             名称 <input type="text" name="partName" size="20"/>
-            单位 <input type="text" name="unitOfMeasure" size="6" placeholder="个/盘/米"/>
+            单位 <input type="text" name="unitOfMeasure" size="6" placeholder="个/盘/米/克"/>
             安全库存 <input type="text" name="minimumStock" size="8"/>
             补货量 <input type="text" name="reorderQty" size="8"/>
             供应商 <input type="text" name="supplierName" size="14"/>
             <input type="submit" value="保存"/>
         </p>
         <p class="hint">低于安全库存时，看板告警里会出现这一行；建议采购量 = 补货量，没填就是「安全库存 − 在库」。<br/>
+            <b>单位写「克」的料才有称重按钮</b>（到货单 / 发料 / 流水里的「称」）；个 / 盘 / 米 的料照旧数数填数量。<br/>
             可发 = 在库 − 已预留（不合格批次为 0）；预留由工单开工时自动做，也可在工单页手动预留/释放。</p>
     </form>
 </fieldset>
