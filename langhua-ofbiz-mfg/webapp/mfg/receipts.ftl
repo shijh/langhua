@@ -122,8 +122,9 @@
     <#-- 称重（Step 315）：按重量计量的料，点行里的「称」连蓝牙秤，读数稳定 1.5 秒后把克数填进这一行。
          按钮是服务端渲染的、列表块还会被 fetch 换掉，所以监听挂在 document 上；脚本放在这里
          （列表一渲染就带上），不要放到页尾那段只有详情页才渲染的脚本后面。 -->
-    <script src="/mfg/js/bleprobe.js"></script>
-    <script src="/mfg/js/scale.js"></script>
+    <#-- 静态 js 要带版本号：浏览器会缓存它，改了文件不加 v 就还是跑旧脚本（改一次加一） -->
+    <script src="/mfg/js/bleprobe.js?v=2"></script>
+    <script src="/mfg/js/scale.js?v=2"></script>
     <script>
     (function () {
         var scale = window.mfgScale;

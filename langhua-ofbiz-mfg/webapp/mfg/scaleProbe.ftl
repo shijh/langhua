@@ -97,7 +97,8 @@
     </p>
 </fieldset>
 
-<script src="/mfg/js/bleprobe.js"></script>
+<#-- 静态 js 要带版本号：浏览器会缓存它，改了文件不加 v 就还是跑旧脚本（改一次加一） -->
+<script src="/mfg/js/bleprobe.js?v=2"></script>
 <script>
     (function () {
         var lib = window.mfgBleProbe;
