@@ -13,6 +13,7 @@
     用本机蓝牙读一台 BLE 设备（新买的电子秤）的原始数据：连上以后把它的服务 / 特征值列出来，
     能推送的自动订阅，收到什么都按<b>十六进制 + ASCII</b> 打在下面。
     这个页面只读不写库，也不会改任何单据——验通了再把「读数」接进正式功能。
+    台面上那台秤在系统蓝牙列表里的名字是 <b>PC-C02Pro</b>（到货单里的「称」按钮会按这个名字找到它）。
 </p>
 
 <fieldset id="bleProbe" data-ble-probe="1" data-ble-supported="">
@@ -161,9 +162,12 @@
             while (node.firstChild) { node.removeChild(node.firstChild); }
         }
 
-        /* 读数：数字照原样，单位单独写，方便一眼看出 kg 还是 lb */
+        /* 读数：数字照原样，单位单独写，方便一眼看出 kg 还是 lb；秤切到盎司时两种都写出来 */
         function showReading(found) {
             var text = found.value + ' ' + found.unit;
+            if (found.shownUnit && found.shownUnit !== found.unit) {
+                text = found.shownValue + ' ' + found.shownUnit + ' = ' + found.value + ' ' + found.unit;
+            }
             reading.textContent = text;
             reading.setAttribute('data-ble-reading', text);
             source.textContent = found.source + (found.detail ? '　' + found.detail : '');
@@ -171,6 +175,8 @@
             if (found.unit !== 'g' || String(found.source).indexOf('0xc7') < 0 || !stableLine) {
                 return;
             }
+            /* 稳定判据的分辨率跟着秤的单位走：克是 0.1 g，盎司一档是 0.01 oz ≈ 0.28 g */
+            watcher.tolerance = found.shownUnit === 'oz' ? 0.6 : 0.2;
             var state = watcher.feed(Math.abs(found.value));
             stableLine.setAttribute('data-ble-stable', state.stable ? 'Y' : 'N');
             stableLine.className = state.stable ? 'ok' : 'hint';

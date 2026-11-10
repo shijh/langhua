@@ -85,6 +85,15 @@
     var SCALE_FRAME_LENGTH = 10;
     var SCALE_HEADER = 0xc7;
 
+    /*
+     * 第 9 个字节（b8）是**秤当前用的单位**，它决定 b5..b7 那个整数是什么意思：
+     *   0x14 → 秤在克，整数按 0.1 g（14.5 g = 145、1791.1 g = 17911）
+     *   0x28 → 秤切到了盎司，整数按 0.01 oz（18.20 oz = 1820）
+     * 也就是说这个整数永远是「秤上显示的数字去掉小数点」。
+     */
+    var SCALE_UNIT_GRAMS = 0x14;
+    var SCALE_UNIT_OUNCES = 0x28;
+
     var PROPERTY_ORDER = ['read', 'write', 'writeWithoutResponse', 'notify', 'indicate',
         'broadcast', 'authenticatedSignedWrites', 'reliableWrite', 'writableAuxiliaries'];
 
@@ -288,16 +297,23 @@
      *  b0      0xc7            帧头
      *  b1..b3  07 02 11        固定（含义未定）
      *  b4      01 / 81         状态：最高位 = 负号（去皮之后是 81）
-     *  b5..b7  00 45 f7        重量，**3 字节大端**，单位 0.1 g（17911 → 1791.1 g）
-     *  b8      0x14            固定（含义未定）
+     *  b5..b7  00 45 f7        重量，**3 字节大端**，含义看 b8（见下）
+     *  b8      0x14 / 0x28     单位：0x14 = 按 0.1 g，0x28 = 按 0.01 oz（秤切到盎司）
      *  b9                      b0..b8 的异或校验
      * ```
      *
-     * 实测四组：14.5 g / −14.5 g / 1791.1 g / −1274.1 g，重量与校验逐条对得上。
+     * 实测：14.5 g / −14.5 g / 1791.1 g / −1274.1 g（b8 = `14`）与 −18.20 oz（b8 = `28`），
+     * 重量与校验逐条对得上。**那个整数永远是“秤上显示的数字去掉小数点”**：
+     * 克这一档是 0.1 g，盎司这一档是 0.01 oz——两档不能混着用（1820 按 0.1 g 读是 182.0 g，
+     * 按 0.01 oz 读是 18.20 oz = 516.0 g，相差近三倍）。
+     *
      * 空秤时还有另一种 `a7 …` 的 9 字节帧（不是重量帧），这里不认，交回给文本帧的兜底。
      *
+     * 返回的 `value` 一律是**克**（页面与称重按钮都按克记账），`shownValue` / `shownUnit`
+     * 是秤自己显示的那个数字，`detail` 里两种都写出来。
+     *
      * @param {Array} bytes 这一包的字节
-     * @return {Object} `{value, unit, source, detail, checksumOk}`，不是这种帧时返回 null
+     * @return {Object} `{value, unit, shownValue, shownUnit, source, detail, checksumOk}`，不是这种帧时返回 null
      */
     function parseScaleFrame(bytes) {
         if (!bytes || bytes.length !== SCALE_FRAME_LENGTH || (bytes[0] & 0xFF) !== SCALE_HEADER) {
@@ -305,19 +321,34 @@
         }
         var raw = ((bytes[5] & 0xFF) << 16) | ((bytes[6] & 0xFF) << 8) | (bytes[7] & 0xFF);
         var negative = (bytes[4] & 0x80) !== 0;
+        var marker = bytes[8] & 0xFF;
         var sum = 0;
         for (var i = 0; i < SCALE_FRAME_LENGTH - 1; i++) {
             sum ^= bytes[i] & 0xFF;
         }
         var checksumOk = sum === (bytes[SCALE_FRAME_LENGTH - 1] & 0xFF);
-        var grams = raw / 10;
+
+        var ounces = marker === SCALE_UNIT_OUNCES;
+        var shown = ounces ? raw / 100 : raw / 10;
+        var grams = ounces ? shown * OUNCE_GRAMS : shown;
+        var sign = negative ? -1 : 1;
+        var detail = ounces
+            ? '3 字节大端 ÷ 100 = ' + round3(shown).toFixed(2) + ' oz（原值 ' + raw + '）= '
+                + round3(grams).toFixed(1) + ' g'
+            : '3 字节大端 × 0.1 g（原值 ' + raw + '）';
+        if (marker !== SCALE_UNIT_GRAMS && marker !== SCALE_UNIT_OUNCES) {
+            detail += '，**单位字节 ' + hexOf([marker]) + ' 没见过**（按克算，可能不对）';
+        }
+        detail += negative ? '，负号在第 4 字节的最高位' : '';
+        detail += checksumOk ? '，校验对' : '，**校验不对**（可能是坏帧）';
+
         return {
-            value: negative ? -grams : grams,
+            value: sign * round3(grams),
             unit: 'g',
-            source: '桌面秤（0xc7 帧）',
-            detail: '3 字节大端 × 0.1 g（原值 ' + raw + '）'
-                + (negative ? '，负号在第 4 字节的最高位' : '')
-                + (checksumOk ? '，校验对' : '，**校验不对**（可能是坏帧）'),
+            shownValue: sign * round3(shown),
+            shownUnit: ounces ? 'oz' : 'g',
+            source: ounces ? '桌面秤（0xc7 帧 · 盎司）' : '桌面秤（0xc7 帧）',
+            detail: detail,
             checksumOk: checksumOk
         };
     }
@@ -555,19 +586,26 @@
      * 弹系统设备列表、连 GATT、把服务和特征值列出来。
      *
      * @param {Array} serviceUuids 允许访问的服务（不传就用 {@link DEFAULT_SERVICES}）
+     * @param {Object} options `{namePrefix}`：只列出名字以它开头的设备（不传就列出全部）
      * @return {Promise} 解析成服务清单
      */
-    Probe.prototype.connect = function (serviceUuids) {
+    Probe.prototype.connect = function (serviceUuids, options) {
         var self = this;
+        var opts = options || {};
         if (!supported()) {
             return Promise.reject(new Error(whyNotSupported()));
         }
         var optional = (serviceUuids && serviceUuids.length) ? serviceUuids : DEFAULT_SERVICES;
-        self.log('正在打开系统的蓝牙设备列表…（秤要先上电 / 踩一下，让它开始广播）');
-        return root.navigator.bluetooth.requestDevice({
-            acceptAllDevices: true,
-            optionalServices: optional
-        }).then(function (device) {
+        /* acceptAllDevices 与 filters 不能同时给：改名过滤时只给 filters（名字比较区分大小写） */
+        var request = { optionalServices: optional };
+        if (opts.namePrefix) {
+            request.filters = [{ namePrefix: opts.namePrefix }];
+            self.log('正在查找名字以 ' + opts.namePrefix + ' 开头的蓝牙设备…');
+        } else {
+            request.acceptAllDevices = true;
+            self.log('正在打开系统的蓝牙设备列表…（秤要先上电，让它开始广播）');
+        }
+        return root.navigator.bluetooth.requestDevice(request).then(function (device) {
             self.device = device;
             self.log('已选择：' + (device.name || '(没有名字)'));
             device.addEventListener('gattserverdisconnected', function () {
@@ -613,7 +651,11 @@
                 return rows;
             });
         }).catch(function (error) {
-            throw new Error(explain(error));
+            var wrapped = new Error(explain(error));
+            /* 页面可以根据它决定“要不要改成列出全部设备”（名字过滤没命中时） */
+            wrapped.notFound = /NotFoundError|No compatible devices/i.test(
+                String((error && error.name) || '') + ' ' + messageOf(error));
+            throw wrapped;
         });
     };
 
@@ -715,6 +757,9 @@
     /** Chrome 的原话对着工位上的人说不通，翻成人话。 */
     function explain(error) {
         var text = messageOf(error);
+        if (/NotFoundError|No compatible devices|no devices/i.test(String((error && error.name) || '') + ' ' + text)) {
+            return '浏览器没找到符合条件的蓝牙设备：它可能没在广播（先上电）、名字不一样，或者正被手机 App 连着。';
+        }
         if (/User cancelled|chooser/i.test(text)) {
             return '这次没有选设备（弹框被取消或关掉了）。再点一次「搜索蓝牙设备」。';
         }

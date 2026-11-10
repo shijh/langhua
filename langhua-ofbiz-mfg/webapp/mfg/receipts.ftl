@@ -113,9 +113,11 @@
         </#list>
     </table>
     <p class="hint" id="weighHint" data-weigh-hint="1">
-        按重量计量的料，可以点行里的「称」用蓝牙秤读重量：读数稳定 1.5 秒后才采用，
+        <span id="weighText">按重量计量的料，可以点行里的「称」用蓝牙秤读重量：读数稳定 1.5 秒后才采用，
         填进这一行的数量（草稿，点「保存」才写进单据）。需要 Chrome / Edge，地址是
-        <code>http://localhost:端口</code>。
+        <code>http://localhost:端口</code>。</span>
+        <#-- 名字过滤没命中时（秤没上电、或改名了）才显示：让用户自己挑，不要把人挡死 -->
+        <button type="button" class="secondary" id="weighAll" data-weigh-all="1" hidden>列出全部蓝牙设备</button>
     </p>
     <#-- 称重（Step 315）：按重量计量的料，点行里的「称」连蓝牙秤，读数稳定 1.5 秒后把克数填进这一行。
          按钮是服务端渲染的、列表块还会被 fetch 换掉，所以监听挂在 document 上；脚本放在这里
@@ -127,13 +129,27 @@
         var scale = window.mfgScale;
         if (!scale) { return; }
         var hint = document.getElementById('weighHint');
+        var hintText = document.getElementById('weighText');
+        var allButton = document.getElementById('weighAll');
         var session = null;
         var activeButton = null;
+        var pendingInput = null;
+        var pendingButton = null;
 
         function say(text, style) {
             if (!hint) { return; }
             hint.className = style || 'hint';
-            hint.textContent = text;
+            if (hintText) {
+                hintText.textContent = text;
+            } else {
+                hint.textContent = text;
+            }
+        }
+
+        function offerAll(show) {
+            if (allButton) {
+                allButton.hidden = !show;
+            }
         }
 
         function stop() {
@@ -152,6 +168,51 @@
             return (Math.round(grams * 10) / 10).toFixed(1);
         }
 
+        /** 开始称一次：prefix 为空 = 列出全部蓝牙设备（名字没命中时的退路）。 */
+        function start(input, button, prefix) {
+            activeButton = button;
+            pendingInput = input;
+            pendingButton = button;
+            if (button) {
+                button.disabled = true;
+            }
+            say(prefix
+                ? '正在查找 ' + prefix + ' 开头的蓝牙设备…（浏览器会弹出设备列表）'
+                : '正在打开系统的蓝牙设备列表…（自己选那台秤）');
+            scale.weigh({
+                namePrefix: prefix,
+                onLog: function (line) { say(line); },
+                onValue: function (grams, state) {
+                    say(state.stable
+                        ? '读数 ' + gramsText(grams) + ' g，稳定 ✓ 正在写入'
+                        : '读数 ' + gramsText(grams) + ' g（正在变化，等它稳…）');
+                },
+                onStable: function (grams, state, reading) {
+                    input.value = gramsText(grams);
+                    /* 秤切到盎司时，秤上显示的不是这个数——写清换算，免得以为填错了 */
+                    var shown = reading && reading.shownUnit === 'oz'
+                        ? '（秤上显示 ' + reading.shownValue + ' oz）' : '';
+                    say('已填入 ' + gramsText(grams) + ' g' + shown + '，点这一行的「保存」才写进单据', 'ok');
+                    offerAll(false);
+                    stop();
+                }
+            }).catch(function (error) {
+                say((error && error.message) || String(error), 'error');
+                /* 名字过滤没命中：「requestDevice 要求用户手势」所以不能自己重试，给一个按钮让人另点一次 */
+                offerAll(!!(error && error.notFound));
+                stop();
+            });
+        }
+
+        document.addEventListener('click', function (event) {
+            var all = event.target && event.target.closest ? event.target.closest('[data-weigh-all]') : null;
+            if (!all) { return; }
+            event.preventDefault();
+            if (!pendingInput) { return; }
+            offerAll(false);
+            start(pendingInput, pendingButton, null);
+        });
+
         document.addEventListener('click', function (event) {
             var button = event.target && event.target.closest ? event.target.closest('[data-weigh]') : null;
             if (!button) { return; }
@@ -166,25 +227,7 @@
                 say('这一行的数量框找不到了，刷新一次页面再试', 'error');
                 return;
             }
-            activeButton = button;
-            button.disabled = true;
-            say('正在连秤…（浏览器会弹出蓝牙设备列表，选那台秤）');
-            scale.weigh({
-                onLog: function (line) { say(line); },
-                onValue: function (grams, state) {
-                    say(state.stable
-                        ? '读数 ' + gramsText(grams) + ' g，稳定 ✓ 正在写入'
-                        : '读数 ' + gramsText(grams) + ' g（正在变化，等它稳…）');
-                },
-                onStable: function (grams) {
-                    input.value = gramsText(grams);
-                    say('已填入 ' + gramsText(grams) + ' g（点这一行的「保存」才写进单据）', 'ok');
-                    stop();
-                }
-            }).catch(function (error) {
-                say((error && error.message) || String(error), 'error');
-                stop();
-            });
+            start(input, button, scale.namePrefix);
         });
     }());
     </script>

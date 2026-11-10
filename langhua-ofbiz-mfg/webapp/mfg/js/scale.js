@@ -28,6 +28,11 @@
  *       onStable: function (grams) { … }        // 稳定后回调一次，这里才写单据
  *   }).then(function (session) { session.stop(); });
  *
+ * 选设备时默认只列名字以 `PC-C02` 开头的（这台秤叫 PC-C02Pro），免得在耳机手表里找；
+ * 传 `namePrefix: null` 就列出全部设备（名字没命中时的退路）。
+ * 名字没命中时 reject 的错误带 `notFound: true`——`requestDevice` 要求用户手势，
+ * 所以不在这里自己重试，由页面给一个按钮让用户另点一次。
+ *
  * 为什么要求稳定：称重入账不能把跳动的数写进单据，1.5 秒内波动 ≤ 0.2 g 才算数（与探测页同一套判据）。
  */
 (function (root) {
@@ -41,6 +46,14 @@
     /* 这台秤的服务与特征值（实测：fff0 / fff1，见 AGENTS 的 Step 308~314） */
     var SERVICE = '0000fff0-0000-1000-8000-00805f9b34fb';
     var CHARACTERISTIC = '0000fff1-0000-1000-8000-00805f9b34fb';
+
+    /*
+     * 台面上的这台秤广播的名字是 PC-C02Pro（2026-11-11 截图）。
+     * 按前缀过滤，系统设备列表里就只剩它，不用在耳机手表里找；
+     * 没命中时不自己重试（requestDevice 要求用户手势，弹过一次就失效了），
+     * 把 notFound 交给页面—— 由它给一个「列出全部设备」的按钮让用户另点一次。
+     */
+    var NAME_PREFIX = 'PC-C02';
 
     var DEFAULT_WINDOW_MS = 1500;
     var DEFAULT_TOLERANCE = 0.2;
@@ -65,8 +78,8 @@
     /**
      * 连上秤，等一个稳定的读数。
      *
-     * @param {Object} options 见文件头
-     * @return {Promise} 解析成 `{stop}`；连不上或设备不对时 reject
+     * @param {Object} options 见文件头；`namePrefix` 传 null 表示列出全部蓝牙设备
+     * @return {Promise} 解析成 `{stop}`；连不上或设备不对时 reject（`notFound` 为真表示名字没命中）
      */
     function weigh(options) {
         var opts = options || {};
@@ -74,31 +87,44 @@
         if (!lib.supported()) {
             return Promise.reject(new Error(lib.whyNotSupported()));
         }
-        var probe = new lib.Probe(log);
+        var prefix = opts.namePrefix === undefined ? NAME_PREFIX : opts.namePrefix;
+        var settled = false;
+        /* 采用之后不再转发驱动自己的日志（它每收到一包都记一行十六进制），否则刚写的提示会被盖掉 */
+        var probe = new lib.Probe(function (line) {
+            if (settled) {
+                return;
+            }
+            log(line);
+        });
         var watcher = new lib.StableWatcher(
             opts.windowMs > 0 ? opts.windowMs : DEFAULT_WINDOW_MS,
             opts.tolerance === undefined ? DEFAULT_TOLERANCE : opts.tolerance);
-        var settled = false;
 
         probe.onReading = function (reading) {
+            /* 稳定之后就不再理会后面的包：否则页面刚写的「已填入 …」会被下一包读数盖掉 */
+            if (settled) {
+                return;
+            }
             /* 只认这台秤的重量帧（0xc7 帧由驱动解出来，单位是克） */
             if (!reading || reading.unit !== 'g' || String(reading.source).indexOf('0xc7') < 0) {
                 return;
             }
             var grams = Math.abs(reading.value);
+            /* 稳定判据的分辨率跟着秤的单位走：克是 0.1 g（容差 0.2 g），盎司一档是 0.01 oz ≈ 0.28 g（容差 0.6 g） */
+            watcher.tolerance = reading.shownUnit === 'oz' ? 0.6 : 0.2;
             var state = watcher.feed(grams);
             if (opts.onValue) {
-                opts.onValue(grams, state);
+                opts.onValue(grams, state, reading);
             }
-            if (!settled && state.stable) {
+            if (state.stable) {
                 settled = true;
                 if (opts.onStable) {
-                    opts.onStable(grams, state);
+                    opts.onStable(grams, state, reading);
                 }
             }
         };
 
-        return probe.connect([SERVICE]).then(function (rows) {
+        return probe.connect([SERVICE], prefix ? { namePrefix: prefix } : null).then(function (rows) {
             var characteristic = weightCharacteristicOf(rows || []);
             if (!characteristic) {
                 probe.disconnect();
@@ -117,6 +143,7 @@
 
     root.mfgScale = {
         weigh: weigh,
+        namePrefix: NAME_PREFIX,
         supported: lib.supported,
         whyNotSupported: lib.whyNotSupported,
         service: SERVICE,
