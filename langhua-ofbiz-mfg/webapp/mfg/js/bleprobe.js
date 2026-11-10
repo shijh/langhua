@@ -299,6 +299,45 @@
         return guessReading(buffer || packet);
     }
 
+    /**
+     * 对照：把一行窗口的几种读法与「秤上显示的值」比一遍，返回第一种对得上的读法。
+     *
+     * 两种端序、两种单位都要试——这台桌面秤实测是**大端**（`00 91` 大端 = 145 = 14.5 g），
+     * 只试小端会一行都对不上。
+     *
+     * @param {Object} row {@link byteWindows} 的一行
+     * @param {Number} value 秤上显示的数字
+     * @param {String} unit `g` 或 `oz`
+     * @return {Object} `{order, scale, value}`，对不上时返回 null
+     */
+    function matchWindow(row, value, unit) {
+        if (!row || !(value > 0)) {
+            return null;
+        }
+        var list;
+        if (unit === 'oz') {
+            list = [
+                { order: '小端', scale: '按 0.01 oz', value: row.littleHundredthOz, tol: 0.02 },
+                { order: '大端', scale: '按 0.01 oz', value: row.bigHundredthOz, tol: 0.02 },
+                { order: '小端', scale: '按克推送（换算）', value: gramsToOunces(row.littleTenthGrams), tol: 0.02 },
+                { order: '大端', scale: '按克推送（换算）', value: gramsToOunces(row.bigTenthGrams), tol: 0.02 }
+            ];
+        } else {
+            list = [
+                { order: '小端', scale: '按 0.1 g', value: row.littleTenthGrams, tol: 0.05 },
+                { order: '大端', scale: '按 0.1 g', value: row.bigTenthGrams, tol: 0.05 },
+                { order: '小端', scale: '按 1 g', value: row.little, tol: 0.05 },
+                { order: '大端', scale: '按 1 g', value: row.big, tol: 0.05 }
+            ];
+        }
+        for (var i = 0; i < list.length; i++) {
+            if (Math.abs(list[i].value - value) <= list[i].tol) {
+                return { order: list[i].order, scale: list[i].scale, value: list[i].value };
+            }
+        }
+        return null;
+    }
+
     /** 页面上那个「发一条命令」框：`01`、`01 1b 07`、`0x01,0x1b` 都认（一个字节写两位）。 */
     function parseHexInput(text) {
         var raw = String(text || '').replace(/0x/gi, ' ').replace(/[,;|]+/g, ' ').trim();
@@ -598,6 +637,7 @@
         parseReading: parseReading,
         parseHexInput: parseHexInput,
         byteWindows: byteWindows,
+        matchWindow: matchWindow,
         ounceGrams: OUNCE_GRAMS,
         gramsToOunces: gramsToOunces,
         ouncesToGrams: ouncesToGrams,

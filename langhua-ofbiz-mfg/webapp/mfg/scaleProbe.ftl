@@ -64,14 +64,14 @@
         <span class="hint">（填上它，表里对得上的那一行会打 ★——那就是重量所在的字节与单位）</span>
     </p>
     <div id="bleWindows" class="ble-windows" data-ble-windows="1"></div>
+    <p id="bleVerdict" class="ble-verdict" data-ble-verdict=""></p>
     <p class="hint">
-        这张表把每一包都按<b>两字节窗口</b>算了一遍（小端）：
-        「小端」是把两字节当整数读（若协议按 1 g 算，这个数就是克），
-        「按 0.1g（克）」是把每个单位当 0.1 g（5 kg / 0.1 g 的秤最常见的就是这一种，最大 50000），
-        「按 0.01oz」是秤切到盎司时的写法（5 kg = 176.37 oz → 17637）。
-        做法：<b>先在秤上切回克</b>，放一件已知重量的东西上去，等它稳定，把克数填到上面那一格；
-        再把秤切到盎司、把同一件东西的盎司数填进去（单位选「盎司」）。两遍 ★ 都对得上，
-        说明协议就是个整数（克时不随单位变）；只对盎司那遍，说明秤是按当前单位推送的。
+        这张表把每一包都按<b>两字节窗口</b>算了一遍：「小端」「大端」是两种字节序的整数，
+        「小端 0.1g」「大端 0.1g」是把每个单位当 0.1 g 时的克数（这台 5 kg / 0.1 g 的秤实测是
+        <b>大端 0.1 g</b>：`00 91` = 145 = 14.5 g）。
+        做法：先在秤上切回克，放一件已知重量的东西，把秤上的数字填进对照框（单位选克），
+        对得上的那一行会变绿打 ★，上面那一行直接写出“哪两个字节、怎么读”；
+        再把秤切到盎司、单位换成盎司，看同一件东西是否还是同一行。
     </p>
     <p>
         发一条命令（可选）：
@@ -114,6 +114,7 @@
         var windowsBox = document.getElementById('bleWindows');
         var targetBox = document.getElementById('bleTarget');
         var unitBox = document.getElementById('bleUnit');
+        var verdictLine = document.getElementById('bleVerdict');
         var copyButton = document.getElementById('bleCopy');
         var clearButton = document.getElementById('bleClear');
         if (!lib || !box) { return; }
@@ -314,17 +315,9 @@
             drawWindows();
         };
 
-        /* 秤上显示多少（克或盎司）就填多少：对得上的那一行打 ★——这就是“哪两个字节、什么单位”的答案 */
+        /* 秤上显示多少（克或盎司）就填多少：对得上的那一行打 ★，并在表下面写出结论 */
         function matchesTarget(row) {
-            if (!(targetValue > 0)) { return false; }
-            if (targetUnit === 'oz') {
-                /* 秤按盎司推送（0.01 oz 为单位）*/
-                if (Math.abs(row.littleHundredthOz - targetValue) <= 0.005) { return true; }
-                /* 或者协议一直推克，只是显示器换成盎司 */
-                return Math.abs(lib.gramsToOunces(row.littleTenthGrams) - targetValue) <= 0.02;
-            }
-            if (Math.abs(row.littleTenthGrams - targetValue) <= 0.05) { return true; }
-            return Math.abs(row.little - targetValue) <= 0.5;
+            return !!lib.matchWindow(row, targetValue, targetUnit);
         }
 
         function drawWindows() {
@@ -332,21 +325,23 @@
             if (!lastRows.length) { return; }
             var table = el('table', 'inner');
             var head = el('tr');
-            ['位置', '原始', '小端', '按 0.1g（克）', '按 0.01oz（盎司）', '变化']
+            ['位置', '原始', '小端', '大端', '小端 0.1g（克）', '大端 0.1g（克）', '变化']
                 .forEach(function (title) {
                     var th = el('th');
                     th.textContent = title;
                     head.appendChild(th);
                 });
             table.appendChild(head);
+            var found = null;
             lastRows.forEach(function (row) {
-                var matched = matchesTarget(row);
+                var match = lib.matchWindow(row, targetValue, targetUnit);
                 var count = changedCount[row.offset] || 0;
                 var line = el('tr');
                 line.setAttribute('data-ble-window', row.offset);
-                if (matched) {
+                if (match) {
                     line.className = 'match';
-                    line.setAttribute('data-ble-match', 'Y');
+                    line.setAttribute('data-ble-match', match.order + ' ' + match.scale);
+                    if (!found) { found = { row: row, match: match }; }
                 } else if (row.changed) {
                     line.className = 'changed';
                 }
@@ -359,12 +354,44 @@
                 cell(row.offset);
                 cell(row.raw, 'num nowrap');
                 cell(String(row.little), 'num');
+                cell(String(row.big), 'num');
                 cell(row.littleTenthGrams.toFixed(1), 'num');
-                cell(row.littleHundredthOz.toFixed(2), 'num');
-                cell((count ? String(count) : '—') + (matched ? ' ★' : ''), 'num');
+                cell(row.bigTenthGrams.toFixed(1), 'num');
+                cell((count ? String(count) : '—') + (match ? ' ★' : ''), 'num');
                 table.appendChild(line);
             });
             windowsBox.appendChild(table);
+            showVerdict(found);
+        }
+
+        /* 结论行：直接说出“重量在哪两个字节、怎么读”，不用再对着十六进制看 */
+        function showVerdict(found) {
+            if (!verdictLine) { return; }
+            if (!(targetValue > 0)) {
+                verdictLine.className = 'ble-verdict';
+                verdictLine.textContent = '';
+                verdictLine.removeAttribute('data-ble-verdict');
+                return;
+            }
+            if (!found) {
+                verdictLine.className = 'ble-verdict';
+                verdictLine.textContent = '这一次没有哪两个字节对得上 ' + targetValue
+                    + (targetUnit === 'oz' ? ' oz' : ' g') + '：换个重量再试，或者把日志发我。';
+                verdictLine.setAttribute('data-ble-verdict', 'none');
+                return;
+            }
+            var raw = found.match.order === '大端' ? found.row.big : found.row.little;
+            var unitText = targetUnit === 'oz' ? ' oz' : ' g';
+            var shown = found.match.value.toFixed(targetUnit === 'oz' ? 2 : 1) + unitText;
+            verdictLine.className = 'ble-verdict ok';
+            verdictLine.textContent = '★ 重量在位置 ' + found.row.offset + '（' + found.row.raw + '）：'
+                + found.match.order + '序、' + found.match.scale + ' → ' + shown
+                + '（原值 ' + raw + '）';
+            verdictLine.setAttribute('data-ble-verdict', found.row.offset + ' ' + found.match.order
+                + ' ' + found.match.scale);
+            /* 读法认出来了，上面的「当前读数」也照这一行写（0x181D 那一路另有解析） */
+            reading.textContent = shown;
+            reading.setAttribute('data-ble-reading', shown);
         }
 
         /* 清单：一行一个 UUID；`0x181d` 这种短写法补成 128 位 */
@@ -411,6 +438,10 @@
             changedCount = {};
             previousPacket = null;
             lastRows = [];
+            if (verdictLine) {
+                verdictLine.textContent = '';
+                verdictLine.removeAttribute('data-ble-verdict');
+            }
             say('正在连接…');
             probe.connect(servicesFromBox()).then(function (services) {
                 say('已连上：' + services.length + ' 个服务', 'ok');
@@ -499,6 +530,10 @@
             previousPacket = null;
             lastRows = [];
             clear(windowsBox);
+            if (verdictLine) {
+                verdictLine.textContent = '';
+                verdictLine.removeAttribute('data-ble-verdict');
+            }
             say('日志已清空');
         });
 

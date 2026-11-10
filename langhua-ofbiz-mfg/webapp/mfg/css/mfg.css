@@ -276,6 +276,9 @@ textarea.bom { width: 46em; height: 7em; font-size: .85em; }
 .ble-windows tr.changed td { background: rgba(0, 120, 212, .16); }
 /* 与“秤上显示”对上的那一行：绿色，那就是重量 */
 .ble-windows tr.match td { background: rgba(137, 209, 133, .22); font-weight: 600; }
+/* 结论行：直接写出“重量在哪两个字节、怎么读” */
+.ble-verdict { margin: .4em 0 .2em; font-size: 1.05em; }
+.ble-verdict.ok { color: var(--ok); font-weight: 600; }
 /* 说明的多行框与「保存项目」按钮底边对齐（textarea 的基线是它最后一行的基线，默认会把按钮顶高一截） */
 .note-row { display: inline-flex; align-items: flex-end; gap: .8em; }
 code { background: var(--bg-widget); color: var(--code); padding: 1px 4px; border-radius: 2px;
