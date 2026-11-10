@@ -50,8 +50,9 @@
         当前读数：<b id="bleReading" class="ble-reading" data-ble-reading="">—</b>
     </p>
     <p class="hint" id="bleSource" data-ble-source="">
-        标准体重秤（0x181D）会自动按规范算成 kg；别的协议先看下面的原始字节，
-        文本帧（例如 <code>ST,GS,+  1.234kg</code>）也会自动认出来。
+        认得出的协议会直接显示读数：标准体重秤（0x181D）按规范算成 kg；你这台桌面秤（<code>c7</code> 开头的
+        10 字节帧、3 字节大端 × 0.1 g、第 4 字节最高位是负号、末字节是异或校验）已经写进解码里；
+        文本帧（例如 <code>ST,GS,+  1.234kg</code>）也会自动认出来。别的协议看下面的原始字节。
     </p>
     <p id="bleBytes" class="ble-bytes" data-ble-bytes="">还没有收到数据：连上以后秤一般每隔一秒推一包。</p>
     <p>
@@ -542,11 +543,12 @@
         });
 
         /*
-         * 没有真机时验页面用：喂一包假数据给同一段显示逻辑（只动这一页的显示，不写库、不发蓝牙）。
-         * 浏览器控制台里 `mfgScaleFeed('a7 00 1e 10 00 00 01 1a 87')` 就能看到表长什么样。
+         * 没有真机时验页面用：喂一包假数据给**真实的收包路径**（receive：打日志 → 写表 → 认读数），
+         * 只动这一页的显示，不写库、不发蓝牙。
+         * 浏览器控制台里 `mfgScaleFeed('c7 07 02 11 01 00 45 f7 14 74')` 就能看到读数与表。
          */
         window.mfgScaleFeed = function (hex) {
-            probe.onPacket('0000fff1-0000-1000-8000-00805f9b34fb', lib.parseHexInput(hex));
+            probe.receive('0000fff1-0000-1000-8000-00805f9b34fb', lib.parseHexInput(hex));
         };
     }());
 </script>

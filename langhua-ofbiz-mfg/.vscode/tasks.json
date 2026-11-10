@@ -527,6 +527,24 @@
 			"type": "shell",
 			"command": "cmd /c \"C:\\Users\\shi.jinghai-honor\\AppData\\Local\\Temp\\jup\\deploy-test.bat\"",
 			"group": "none"
+		},
+		{
+			"label": "deploy-test-314",
+			"type": "shell",
+			"command": "cmd /c \"C:\\Users\\shi.jinghai-honor\\AppData\\Local\\Temp\\jup\\deploy-test.bat\"",
+			"group": "none"
+		},
+		{
+			"label": "deploy-test-314b",
+			"type": "shell",
+			"command": "cmd /c \"C:\\Users\\shi.jinghai-honor\\AppData\\Local\\Temp\\jup\\deploy-test.bat\"",
+			"group": "none"
+		},
+		{
+			"label": "deploy-test-314c",
+			"type": "shell",
+			"command": "cmd /c \"C:\\Users\\shi.jinghai-honor\\AppData\\Local\\Temp\\jup\\deploy-test.bat\"",
+			"group": "none"
 		}
 	]
 }

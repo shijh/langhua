@@ -81,6 +81,10 @@
     /** 字节解读表最多列这么多行（一包 20 个字节就 19 行，再多也没人看）。 */
     var MAX_WINDOWS = 24;
 
+    /** 这台桌面秤的重量帧：10 字节，帧头 0xc7（见 {@link parseScaleFrame}）。 */
+    var SCALE_FRAME_LENGTH = 10;
+    var SCALE_HEADER = 0xc7;
+
     var PROPERTY_ORDER = ['read', 'write', 'writeWithoutResponse', 'notify', 'indicate',
         'broadcast', 'authenticatedSignedWrites', 'reliableWrite', 'writableAuxiliaries'];
 
@@ -278,7 +282,48 @@
     }
 
     /**
-     * 一帧数据怎么读：标准体重秤按规范解，其余一律先看是不是文本帧。
+     * 这台桌面秤（小白秤 / 烘焙营养秤，5 kg / 0.1 g）的 10 字节重量帧，**实测**出来的格式：
+     *
+     * ```
+     *  b0      0xc7            帧头
+     *  b1..b3  07 02 11        固定（含义未定）
+     *  b4      01 / 81         状态：最高位 = 负号（去皮之后是 81）
+     *  b5..b7  00 45 f7        重量，**3 字节大端**，单位 0.1 g（17911 → 1791.1 g）
+     *  b8      0x14            固定（含义未定）
+     *  b9                      b0..b8 的异或校验
+     * ```
+     *
+     * 实测四组：14.5 g / −14.5 g / 1791.1 g / −1274.1 g，重量与校验逐条对得上。
+     * 空秤时还有另一种 `a7 …` 的 9 字节帧（不是重量帧），这里不认，交回给文本帧的兜底。
+     *
+     * @param {Array} bytes 这一包的字节
+     * @return {Object} `{value, unit, source, detail, checksumOk}`，不是这种帧时返回 null
+     */
+    function parseScaleFrame(bytes) {
+        if (!bytes || bytes.length !== SCALE_FRAME_LENGTH || (bytes[0] & 0xFF) !== SCALE_HEADER) {
+            return null;
+        }
+        var raw = ((bytes[5] & 0xFF) << 16) | ((bytes[6] & 0xFF) << 8) | (bytes[7] & 0xFF);
+        var negative = (bytes[4] & 0x80) !== 0;
+        var sum = 0;
+        for (var i = 0; i < SCALE_FRAME_LENGTH - 1; i++) {
+            sum ^= bytes[i] & 0xFF;
+        }
+        var checksumOk = sum === (bytes[SCALE_FRAME_LENGTH - 1] & 0xFF);
+        var grams = raw / 10;
+        return {
+            value: negative ? -grams : grams,
+            unit: 'g',
+            source: '桌面秤（0xc7 帧）',
+            detail: '3 字节大端 × 0.1 g（原值 ' + raw + '）'
+                + (negative ? '，负号在第 4 字节的最高位' : '')
+                + (checksumOk ? '，校验对' : '，**校验不对**（可能是坏帧）'),
+            checksumOk: checksumOk
+        };
+    }
+
+    /**
+     * 一帧数据怎么读：先认这台桌面秤的 0xc7 重量帧，再看标准体重秤，最后才看文本帧。
      *
      * @param {String} uuid 特征值 UUID
      * @param {Array} packet 这一包字节
@@ -295,6 +340,10 @@
         }
         if (id === BODY_COMPOSITION_MEASUREMENT) {
             return null;
+        }
+        var known = parseScaleFrame(packet);
+        if (known) {
+            return known;
         }
         return guessReading(buffer || packet);
     }
@@ -637,6 +686,7 @@
         propertyText: propertyText,
         bytesOf: bytesOf,
         parseWeightScale: parseWeightScale,
+        parseScaleFrame: parseScaleFrame,
         guessReading: guessReading,
         parseReading: parseReading,
         parseHexInput: parseHexInput,
