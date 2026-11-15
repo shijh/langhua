@@ -819,6 +819,40 @@
             + ' 点画——两者不一样，打出来会是空白或错位。请把「纸型」换成这台机器的那一档再打。';
     }
 
+    /**
+     * 机器名 → 打印流程（发哪一套命令）。
+     *
+     * 打印头宽度和流程**不是一回事**：D11 是 96 点、老流程（`0x01` 只发 1 个字节）；
+     * D110 的打印头也是 96 点，固件却是新的一代——2026-11-16 的真机日志里
+     * `0x13` 回的是**两个字节**（`14 0100`），与 B1 一模一样，说明它读的是长格式那一套
+     * （开始打印 7 个字节、页面尺寸 6 个字节带份数）。按老流程喂它时，
+     * 每条命令都应答、进度也报 1/1，**纸上却什么都没有**，还空跑了两张纸。
+     *
+     * @param {String} name 蓝牙名
+     * @return {String} `'v1'`（D11 那一代）/ `'b1'`（D110、B1、B21）/ `'v4'`（B1 Pro）；
+     *         认不出来返回 null，由纸型决定
+     */
+    function flowOfName(name) {
+        var text = String(name || '').trim().toUpperCase();
+        if (!text) {
+            return null;
+        }
+        /* 前缀有包含关系，长的先判 */
+        if (text.indexOf('B1 PRO') === 0 || text.indexOf('B1PRO') === 0) {
+            return 'v4';
+        }
+        if (text.indexOf('D110') === 0) {
+            return 'b1';
+        }
+        if (text.indexOf('D11') === 0 || text.indexOf('D1') === 0) {
+            return 'v1';
+        }
+        if (text.indexOf('B1') === 0 || text.indexOf('B2') === 0) {
+            return 'b1';
+        }
+        return null;
+    }
+
     root.Niimbot = {
         SERVICE_UUID: SERVICE_UUID,
         CHAR_UUID: CHAR_UUID,
@@ -828,6 +862,7 @@
         rowFrames: rowFrames,
         hex: hex,
         headDotsOfName: headDotsOfName,
+        flowOfName: flowOfName,
         paperProblem: paperProblem,
         supported: supported,
         whyNotSupported: whyNotSupported,

@@ -501,21 +501,36 @@
                     busy = true;
                     button.disabled = true;
                     var job = settings();
-                    say(label + '：准备中…');
-                    Promise.resolve().then(function () {
-                        return build(job);
-                    }).then(function (built) {
-                        var bits = built && built.bits ? built.bits : built;
-                        var heightPx = built && built.heightPx ? built.heightPx : job.heightPx;
-                        say(label + '：正在连接蓝牙…');
-                        return connected().then(function () {
-                            /* 先看机器和纸型搭不搭：按 384 点画给 96 点的机器只会白打一张（Step 285 的教训） */
-                            var problem = Niimbot.paperProblem(driver.deviceName(), job.widthPx);
-                            if (problem) {
-                                log('× ' + problem);
-                                throw new Error(problem);
-                            }
-                            say(label + '：已连接 ' + driver.deviceName() + '，正在打印…');
+                    say(label + '：正在连接蓝牙…');
+                    connected().then(function () {
+                        var name = driver.deviceName();
+                        /* 先看机器和纸型搭不搭：按 384 点画给 96 点的机器只会白打一张（Step 285 的教训） */
+                        var problem = Niimbot.paperProblem(name, job.widthPx);
+                        if (problem) {
+                            log('× ' + problem);
+                            throw new Error(problem);
+                        }
+                        /* 流程按**机器**定、不按纸型：D110 与 D11 都是 96 点，但固件不是一代
+                           （D110 的 0x13 回两个字节，跟 B1 一样，走长格式那一套） */
+                        var flow = Niimbot.flowOfName(name);
+                        if (flow) {
+                            job.family = flow;
+                        }
+                        /* 新一代固件（b1 / v4）：顶上留 1mm 白、第 0 行还得有墨，
+                           否则整页会被当成空页丢掉（B1 就是这么试出来的） */
+                        if (job.family !== 'v1') {
+                            job.leadRows = 8;
+                            job.primerRows = 1;
+                        }
+                        log(label + '：' + name + '，流程 ' + job.family + '，'
+                            + job.widthPx + ' 点宽 × ' + job.heightPx + ' 行');
+                        say(label + '：正在准备位图…');
+                        return Promise.resolve().then(function () {
+                            return build(job);
+                        }).then(function (built) {
+                            var bits = built && built.bits ? built.bits : built;
+                            var heightPx = built && built.heightPx ? built.heightPx : job.heightPx;
+                            say(label + '：正在打印…');
                             return driver.print(bits, job.widthPx, heightPx, {
                                 density: job.density,
                                 copies: job.copies,
