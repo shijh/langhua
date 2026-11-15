@@ -91,6 +91,13 @@
         .d11 select, .d11 input { font-size: 9pt; }
         .d11 input { width: 3.5em; }
         .d11-state { display: block; margin-top: 6px; font-size: 9pt; color: #333; }
+        /* 文字标签：框在控件区里（打印时跟着 .tools 一起隐藏） */
+        .d11-freetext { display: block; margin-top: 8px; }
+        .d11-freetext textarea {
+            font: 9pt/1.35 "Microsoft YaHei", "Segoe UI", sans-serif;
+            padding: 4px 6px; border: 1px solid #999; border-radius: 4px; vertical-align: top;
+        }
+        .d11-freetext button { vertical-align: top; margin-left: 6px; }
         .d11-state.error { color: #b00; }
         .d11-state.ok { color: #060; }
         .d11-log {
@@ -150,6 +157,12 @@
             <button id="d11Test" data-d11-test="1">打印测试条</button>
             <button id="d11Probe" class="secondary" data-d11-probe="1">诊断（只问不打印）</button>
             <span id="d11State" class="d11-state" data-d11-state=""></span>
+            <#-- 文字标签：框里写什么就印什么，不做二维码（Step 324） -->
+            <span class="d11-freetext">
+                <label for="d11FreeText">文字标签（一行一句，自动换行 / 缩小以放进纸上）</label><br/>
+                <textarea id="d11FreeText" data-d11-free-text="1" rows="3" cols="42"></textarea>
+                <button id="d11PrintText" data-d11-print-text="1">打印这段文字</button>
+            </span>
             <pre id="d11Log" class="d11-log" data-d11-log="1" hidden></pre>
             <span class="hint">
                 用本机蓝牙直连标签机：点一下会弹出系统的蓝牙设备列表，选那台机器就行。
@@ -160,7 +173,10 @@
                 <b>机器和纸型对不上时会先拦下来</b>（按名字认打印头点数），不会白打一张。
                 纸上印什么由「码里」决定：<b>整份清单</b>（默认）把这一盒要的料全写进二维码，纸上只留
                 二维码 + 项目名，码给到最大（约 26mm、每模块 0.36mm），扫码就能对着捡料；
-                另两档内容少、码小，适合只看单号。打出来是空白条时先点「打印测试条」，
+                另两档内容少、码小，适合只看单号。不想印二维码时，用下面的
+                <b>「文字标签」</b>框：里面写什么就印什么（一行一句，字号自动缩、放不下的行不画），
+                纸型、机器补白与点火线都跟二维码标签一样。
+                打出来是空白条时先点「打印测试条」，
                 再把「诊断」的日志发我（`←` 开头的是打印机原话）。
             </span>
         </span>
@@ -211,6 +227,8 @@
             var printButton = document.getElementById('d11Print');
             var testButton = document.getElementById('d11Test');
             var probeButton = document.getElementById('d11Probe');
+            var textButton = document.getElementById('d11PrintText');
+            var freeBox = document.getElementById('d11FreeText');
             var outboundId = (info && info.getAttribute('data-outbound')) || '';
             var driver = null;
             var busy = false;
@@ -390,6 +408,96 @@
                 return bits;
             }
 
+            /**
+             * 文字标签：框里写什么就画什么（一行一句，不做二维码）。
+             *
+             * 字号从大往小试，直到所有行按纸宽折完能放进纸高；再放不下就按最小字号硬画（超出的行不画）。
+             * 左对齐、整体上下居中：清单式的几行字左对齐最好读，居中会把每行长短不一显得很乱。
+             *
+             * @param {String} text 框里的原文（可含换行）
+             * @param {Number} widthPx 打印头点数（画布宽）
+             * @param {Number} heightPx 纸高点数
+             * @param {Number} scale dpi / 203
+             * @param {Number} innerPx 纸宽点数（纸比打印头窄时内容只画这一段）
+             * @return {Uint8Array} 位图（1 = 黑）
+             */
+            function textBits(text, widthPx, heightPx, scale, innerPx) {
+                scale = scale || 1;
+                var canvas = document.createElement('canvas');
+                canvas.width = widthPx;
+                canvas.height = heightPx;
+                var ctx = canvas.getContext('2d');
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(0, 0, widthPx, heightPx);
+                ctx.fillStyle = '#000';
+
+                var margin = Math.max(2, Math.round(3 * scale));
+                var usable = Math.max(20, (innerPx || widthPx) - margin * 2);
+                var left = Math.round((widthPx - (innerPx || widthPx)) / 2) + margin;
+                var raw = String(text || '').replace(/\r\n?/g, '\n').split('\n');
+                while (raw.length && !raw[raw.length - 1].trim()) {
+                    raw.pop();                       // 末尾的空行不算
+                }
+                if (!raw.length) {
+                    return new Uint8Array(widthPx * heightPx);
+                }
+
+                /* 字号从大往小试：能放下就停。12mm 胶带 96 点宽，14px 一行大约 6 个汉字 */
+                var maxSize = Math.round(22 * scale);
+                var minSize = Math.max(7, Math.round(9 * scale));
+                var chosen = null;
+                for (var size = maxSize; size >= minSize; size--) {
+                    ctx.font = font(size, '');
+                    var step = Math.round(size * 1.3);
+                    var rows = [];
+                    raw.forEach(function (one) {
+                        var trimmed = one.replace(/\s+$/, '');
+                        if (!trimmed) {
+                            rows.push('');
+                            return;
+                        }
+                        wrapLines(ctx, trimmed, usable, 99).forEach(function (piece) {
+                            rows.push(piece);
+                        });
+                    });
+                    if (rows.length * step <= heightPx - margin * 2) {
+                        chosen = { size: size, step: step, rows: rows };
+                        break;
+                    }
+                }
+                if (!chosen) {
+                    /* 最小字号也放不下：按最小字号画，超出去的行不画（宁可少几行，也别印成一团） */
+                    ctx.font = font(minSize, '');
+                    var stepMin = Math.round(minSize * 1.3);
+                    var fallback = [];
+                    raw.forEach(function (one) {
+                        wrapLines(ctx, one, usable, 99).forEach(function (piece) {
+                            fallback.push(piece);
+                        });
+                    });
+                    chosen = { size: minSize, step: stepMin, rows: fallback };
+                }
+
+                ctx.font = font(chosen.size, '');
+                ctx.textAlign = 'left';
+                ctx.textBaseline = 'alphabetic';
+                var total = chosen.rows.length * chosen.step;
+                var y = Math.max(margin, Math.round((heightPx - total) / 2)) + chosen.size;
+                chosen.rows.forEach(function (one) {
+                    if (y <= heightPx && one) {
+                        ctx.fillText(one, left, y);
+                    }
+                    y += chosen.step;
+                });
+
+                var pixels = ctx.getImageData(0, 0, widthPx, heightPx).data;
+                var bits = new Uint8Array(widthPx * heightPx);
+                for (var i = 0; i < bits.length; i++) {
+                    bits[i] = pixels[i * 4] < 128 ? 1 : 0;
+                }
+                return bits;
+            }
+
             /** 把画好的位图往下挑 lead 行（顶上补白）：打印机开页会吞掉最上面十几行 */
             function padTop(bits, widthPx, areaH, heightPx, lead) {
                 if (!lead) {
@@ -473,6 +581,7 @@
                     scale: paper.dpi / 203,
                     mm: paper.h,
                     code: (document.getElementById('d11Code') || {}).value || 'mid',
+                    freeText: (document.getElementById('d11FreeText') || {}).value || '',
                     density: Math.max(1, Math.min(3, density)),
                     copies: Math.max(1, Math.min(20, copies))
                 };
@@ -566,11 +675,24 @@
                 if (probeButton) {
                     probeButton.disabled = true;
                 }
+                if (textButton) {
+                    textButton.disabled = true;
+                }
                 return;
             }
 
             var text = (document.getElementById('d11Text').textContent || '').split('\n');
             var projectName = (document.getElementById('d11Project').textContent || '').trim();
+            /* 文字标签的框先填个能直接用的小样：单号 / 项目名 / 行数件数，改哪个字都行 */
+            if (freeBox && !freeBox.value) {
+                freeBox.value = [
+                    (text[0] || '').trim(),
+                    projectName,
+                    (text[1] || '').trim()
+                ].filter(function (one) {
+                    return one;
+                }).join('\n');
+            }
             wire(printButton, '蓝牙打印', function (job) {
                 return loadQr(qrUrl(job.code)).then(function (picture) {
                     /* 整份清单那张码密得多，占到整张纸才扫得开，所以那种情况下纸上只留项目名 */
@@ -597,6 +719,15 @@
                         job.widthPx, height, job.primerRows),
                     heightPx: height
                 };
+            });
+            wire(textButton, '文字标签', function (job) {
+                /* 和二维码标签走同一条路：同一张纸、同一套流程、同样补白与点火线，
+                   区别只是画布上是框里那几行字，而不是二维码 */
+                var areaH = Math.max(20, job.heightPx - job.leadRows);
+                var bits = textBits(job.freeText, job.widthPx, areaH, job.scale, job.innerPx);
+                return withPrimer(
+                    padTop(bits, job.widthPx, areaH, job.heightPx, job.leadRows),
+                    job.widthPx, job.heightPx, job.primerRows);
             });
 
             /* 曾经有过「试打 ①②③④」四个按钮，一个按钮只改一个变量，用来定位 B1 打不出来的原因
