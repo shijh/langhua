@@ -127,9 +127,9 @@
                 <select id="d11Paper" data-d11-paper="1">
                     <option value="40x30" selected>B1 40×30mm（203dpi / 384 点）</option>
                     <option value="50x30">B1 50×30mm（203dpi / 384 点）</option>
-                    <option value="12x22">D11 12×22mm（203dpi / 96 点）</option>
-                    <option value="12x30">D11 12×30mm（203dpi / 96 点）</option>
-                    <option value="12x40">D11 12×40mm（203dpi / 96 点）</option>
+                    <option value="12x22">D11 / D110 12×22mm（203dpi / 96 点）</option>
+                    <option value="12x30">D11 / D110 12×30mm（203dpi / 96 点）</option>
+                    <option value="12x40">D11 / D110 12×40mm（203dpi / 96 点）</option>
                 </select>
             </label>
             <label>码里
@@ -156,7 +156,8 @@
                 前提是这个页面用 <b>Chrome / Edge</b> 打开、地址是 <code>http://localhost:端口</code>
                 （自签证书的 https 被浏览器当成不安全，蓝牙会被拦）。
                 纸型决定点数：<b>B1</b> 是 203dpi、打印头 384 点（48mm），40mm 的纸占中间 320 点；
-                <b>D11</b> 是 203dpi、96 点宽（12mm 胶带）。位图按整条打印头画、内容居中，纸窄也能对上。
+                <b>D11 / D110</b> 是 203dpi、96 点宽（12mm 胶带，两台同一套流程）。位图按整条打印头画、内容居中，纸窄也能对上。
+                <b>机器和纸型对不上时会先拦下来</b>（按名字认打印头点数），不会白打一张。
                 纸上印什么由「码里」决定：<b>整份清单</b>（默认）把这一盒要的料全写进二维码，纸上只留
                 二维码 + 项目名，码给到最大（约 26mm、每模块 0.36mm），扫码就能对着捡料；
                 另两档内容少、码小，适合只看单号。打出来是空白条时先点「打印测试条」，
@@ -508,6 +509,12 @@
                         var heightPx = built && built.heightPx ? built.heightPx : job.heightPx;
                         say(label + '：正在连接蓝牙…');
                         return connected().then(function () {
+                            /* 先看机器和纸型搭不搭：按 384 点画给 96 点的机器只会白打一张（Step 285 的教训） */
+                            var problem = Niimbot.paperProblem(driver.deviceName(), job.widthPx);
+                            if (problem) {
+                                log('× ' + problem);
+                                throw new Error(problem);
+                            }
                             say(label + '：已连接 ' + driver.deviceName() + '，正在打印…');
                             return driver.print(bits, job.widthPx, heightPx, {
                                 density: job.density,

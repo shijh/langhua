@@ -18,11 +18,14 @@
  *          高位在左，1 = 黑)。**这是 total 模式**（见 rowFrames 的注释），D11 打印头 96 点
  *          （12mm × 8 点/mm）所以 stride = 12。
  *
- * 这份按两代机器写：**D11 / D110 / B1 / B21**（203 dpi、D11 打印头 96 点 = 12mm 胶带、
+ * 这份按几代机器写：**D11 / D110 / B1 / B21**（203 dpi；D11 与 D110 同规格：打印头 96 点 = 12mm 胶带，
  * B1 384 点 ≈ 48mm）走老流程（`0x01` 开始 1 字节 + `0x03` 开页）；
  * **B1 Pro / M2-H**（300 dpi、打印头 567 点 ≈ 48mm）走 v4 流程（`0x01` 开始打印 9 个字节、
  * 没有 `0x03` 开页）。机型由页面上的「纸型」决定（`options.family` 是 `v1` 还是 `v4`），
  * 因为同一台电脑上两台机器都可能连着。
+ *
+ * **纸型与机器不符会在发位图之前拦住**（{@link paperProblem}）：名字里就能看出打印头是 96 还是 384 点，
+ * 按 384 点画的图嗂给 96 点的机器只会白打一张（Step 285 就是按 300dpi 画给 203dpi 的 B1，出来一条空白）。
  *
  * 没有第三方依赖，纯 ES5 + Promise；用 `node --check` 与假 BLE 设备单测（%TEMP%\jup\js-check）。
  */
@@ -760,6 +763,62 @@
         return this.device ? (this.device.name || '(没有名字)') : '';
     };
 
+    /**
+     * 机器名 → 打印头点数；认不出来就 null。
+     *
+     * 各家机器的打印头宽度不一样，而位图必须按**本机的打印头**来画（按纸宽画会被裁掉或整页空白，
+     * Step 285 就吃过一次：按 300dpi 画给 203dpi 的 B1，打出来是一条空白）。名字里的型号是唯一
+     * 不需要问打印机就能拿到的信息，所以先用它挡一道。
+     *
+     * 已实测：D11-B3180030 是 96 点（12mm 胶带）、B1-IA22170502 是 384 点（48mm）。
+     * D110 与 D11 同代同规格（203dpi、12mm / 96 点），出厂名以 `D110-` 开头。
+     *
+     * @param {String} name 蓝牙名，例如 `D110-B3180030`
+     * @return {Number} 96 / 384 / 567（B1 Pro，未实测），认不出来返回 null
+     */
+    function headDotsOfName(name) {
+        var text = String(name || '').trim().toUpperCase();
+        if (!text) {
+            return null;
+        }
+        /* 前缀有包含关系，长的先判：B1 Pro 在 B1 前、D110 在 D11 / D1 前 */
+        if (text.indexOf('B1 PRO') === 0 || text.indexOf('B1PRO') === 0) {
+            return 567;
+        }
+        if (text.indexOf('D110') === 0) {
+            return 96;
+        }
+        if (text.indexOf('D11') === 0) {
+            return 96;
+        }
+        if (text.indexOf('D1') === 0) {
+            return 96;
+        }
+        if (text.indexOf('B1') === 0 || text.indexOf('B2') === 0) {
+            return 384;
+        }
+        return null;
+    }
+
+    /**
+     * 纸型与本机打印头不搭时给一句话，搭就返回 null。
+     *
+     * 与其把 384 点的位图灌给 96 点的机器（打出来一片空白、还白跑一张纸），不如在发之前就拦住，
+     * 并告诉人去改哪一格。
+     *
+     * @param {String} name 蓝牙名
+     * @param {Number} widthPx 这次要发的位图宽度（按纸型算出来的打印头点数）
+     * @return {String} 提示语，不需要提醒时 null
+     */
+    function paperProblem(name, widthPx) {
+        var head = headDotsOfName(name);
+        if (head === null || !(widthPx > 0) || head === widthPx) {
+            return null;
+        }
+        return '这台是 ' + name + '（打印头 ' + head + ' 点），纸型却按 ' + widthPx
+            + ' 点画——两者不一样，打出来会是空白或错位。请把「纸型」换成这台机器的那一档再打。';
+    }
+
     root.Niimbot = {
         SERVICE_UUID: SERVICE_UUID,
         CHAR_UUID: CHAR_UUID,
@@ -768,6 +827,8 @@
         frame: frame,
         rowFrames: rowFrames,
         hex: hex,
+        headDotsOfName: headDotsOfName,
+        paperProblem: paperProblem,
         supported: supported,
         whyNotSupported: whyNotSupported,
         Driver: Driver
