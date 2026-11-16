@@ -411,7 +411,10 @@
             /**
              * 文字标签：框里写什么就画什么（一行一句，不做二维码）。
              *
-             * 字号从大往小试，直到所有行按纸宽折完能放进纸高；再放不下就按最小字号硬画（超出的行不画）。
+             * 字号从大往小试，**先保证「框里一行 = 纸上一行」**：只要每一行原文都能单行放下就用这个字号；
+             * 只有一行字实在太多（最小字号仍放不下）才退一步允许折行。
+             * 不这样的话 `OUT-261103-01` 会被折成 `OUT-26` / `1103-01` 印出来，和框里看到的完全不是一回事。
+             * 再放不下就按最小字号硬画（超出的行不画）。
              * 左对齐、整体上下居中：清单式的几行字左对齐最好读，居中会把每行长短不一显得很乱。
              *
              * @param {String} text 框里的原文（可含换行）
@@ -442,29 +445,48 @@
                     return new Uint8Array(widthPx * heightPx);
                 }
 
-                /* 字号从大往小试：能放下就停。12mm 胶带 96 点宽，14px 一行大约 6 个汉字 */
                 var maxSize = Math.round(22 * scale);
-                var minSize = Math.max(7, Math.round(9 * scale));
+                var minSize = Math.max(6, Math.round(8 * scale));
+                var room = heightPx - margin * 2;
                 var chosen = null;
-                for (var size = maxSize; size >= minSize; size--) {
+                var size;
+
+                /* 第一轮：不折行。12mm 胶带 96 点宽，22px 大约 7 个字符、10px 大约 15 个 */
+                for (size = maxSize; size >= minSize && !chosen; size--) {
                     ctx.font = font(size, '');
                     var step = Math.round(size * 1.3);
+                    var fit = true;
+                    raw.forEach(function (one) {
+                        var line = one.replace(/\s+$/, '');
+                        if (line && ctx.measureText(line).width > usable) {
+                            fit = false;
+                        }
+                    });
+                    if (fit && raw.length * step <= room) {
+                        chosen = { size: size, step: step, rows: raw.slice() };
+                    }
+                }
+
+                /* 第二轮：一行实在长，允许折行——仍旧从大往小试，取第一个折完放得下的字号 */
+                for (size = maxSize; size >= minSize && !chosen; size--) {
+                    ctx.font = font(size, '');
+                    var folded = Math.round(size * 1.3);
                     var rows = [];
                     raw.forEach(function (one) {
-                        var trimmed = one.replace(/\s+$/, '');
-                        if (!trimmed) {
+                        var line = one.replace(/\s+$/, '');
+                        if (!line) {
                             rows.push('');
                             return;
                         }
-                        wrapLines(ctx, trimmed, usable, 99).forEach(function (piece) {
+                        wrapLines(ctx, line, usable, 99).forEach(function (piece) {
                             rows.push(piece);
                         });
                     });
-                    if (rows.length * step <= heightPx - margin * 2) {
-                        chosen = { size: size, step: step, rows: rows };
-                        break;
+                    if (rows.length * folded <= room) {
+                        chosen = { size: size, step: folded, rows: rows };
                     }
                 }
+
                 if (!chosen) {
                     /* 最小字号也放不下：按最小字号画，超出去的行不画（宁可少几行，也别印成一团） */
                     ctx.font = font(minSize, '');
