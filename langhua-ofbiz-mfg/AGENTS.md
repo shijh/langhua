@@ -8,7 +8,10 @@ OFBiz **硬件组装生产管理**插件（产品/BOM/工艺 → 工单 → 报�
   生产 `F:\build-ofbiz\ofbiz-prod`，https 8453，两套各一个 Derby 库，可同时跑），
   Java 17 corretto，Gradle 8.6；服务端渲染 FTL + Screen widget，无前端框架
 
-## 命令（脚本都在 `C:\Users\shi.jinghai-honor\AppData\Local\Temp\jup`）
+## 命令（脚本都在 `F:\build-ofbiz\jup`）
+
+`%TEMP%\jup` 现在是指向它的**目录联结**（`mklink /J`），所以老脚本里写的 `%TEMP%\jup\...` 照旧能用；
+真正的文件在 `F:\build-ofbiz\jup`（不会再被 Windows 清理 `%TEMP%` 时删掉）。
 
 | 脚本 | 作用 |
 | --- | --- |

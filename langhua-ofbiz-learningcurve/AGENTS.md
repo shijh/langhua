@@ -10,7 +10,9 @@ OFBiz **学习曲线**插件：按历史批次（数量 + 总额/工时）拟合
 - 两个组件的通用约定（OFBiz 踩坑、装饰器、配色、图标、PowerShell 脚本坑）写在
   **`../langhua-ofbiz-mfg/AGENTS.md`**，动手前先看那一份，这里只记本组件特有的部分
 
-## 命令（脚本在 `C:\Users\shi.jinghai-honor\AppData\Local\Temp\jup`）
+## 命令（脚本在 `F:\build-ofbiz\jup`）
+
+`%TEMP%\jup` 是指向它的目录联结（`mklink /J`），所以老命令里的 `%TEMP%\jup\...` 照旧能用。
 
 | 脚本 | 作用 |
 | --- | --- |
