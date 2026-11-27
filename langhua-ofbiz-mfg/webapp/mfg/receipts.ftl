@@ -314,6 +314,8 @@
         <p id="batchHint" class="hint"></p>
         <table class="inner" id="scanOrderTable">
             <tr>
+                <th class="num"><input type="checkbox" id="pickAllOrders" checked="checked"
+                    title="全选 / 全不选；已退款、交易关闭的单不参与"/></th>
                 <th class="num">#</th>
                 <th>图</th>
                 <th>订单号</th><th>店铺</th><th>下单</th><th class="num">运费</th><th class="num">优惠</th>
@@ -323,9 +325,10 @@
         </table>
         <p>
             <button type="button" id="importOrders" data-once="Y">导入这些单</button>
-            <span class="hint">一张截图里有几张单就建几张到货单（只有一张也一样）；已退款的单不入库，
-                已经入过库的明细会跳过（不会重复）。哪一行读错了：点开「1 ▸」把明细、运费、实付改对，
-                再点「保存这一行」，导入用的是改过的内容。</span>
+            <span class="hint"><b>只有打了勾的单才导入</b>：私人物品（面条、调料这类）把勾去掉即可，
+                表头的勾是全选 / 全不选；一张截图里有几张单就建几张到货单（只有一张也一样）；
+                已退款的单不入库，已经入过库的明细会跳过（不会重复）。哪一行读错了：点开「1 ▸」
+                把明细、运费、实付改对，再点「保存这一行」，导入用的是改过的内容。</span>
         </p>
     </div>
     <p class="hint">识别不了、或者手里没有截图时，下面手工填也一样：一行一个料，提交后才写库。</p>
@@ -544,6 +547,7 @@
         var orderRows = document.getElementById('scanOrderRows');
         var batchHint = document.getElementById('batchHint');
         var importButton = document.getElementById('importOrders');
+        var pickAll = document.getElementById('pickAllOrders');
 
         /* Empties what the previous read produced: the checklist, its summary line, the button state
            and the id of the screenshot those numbers point back at. Used when another picture is taken
@@ -562,6 +566,10 @@
             if (importButton) {
                 importButton.hidden = false;
                 importButton.textContent = '导入这张单';
+            }
+            if (pickAll) {
+                pickAll.checked = true;
+                pickAll.indeterminate = false;
             }
             if (batchHint) {
                 batchHint.className = 'hint';
@@ -608,7 +616,7 @@
             var holder = document.createElement('tr');
             holder.setAttribute('data-lines', key);
             var cellHolder = document.createElement('td');
-            cellHolder.colSpan = 11;
+            cellHolder.colSpan = 12;
             var table = document.createElement('table');
             table.className = 'inner';
             var head = document.createElement('tr');
@@ -777,6 +785,65 @@
         function leftOut(order) {
             return order.refunded === 'Y' || order.closed === 'Y';
         }
+        /* only the ticked orders are booked in: a personal purchase (noodles, spices) is unticked
+           rather than deleted, so the checklist still shows what the screenshot held */
+        function picked(order) {
+            return order.picked !== 'N';
+        }
+        function countsOf() {
+            var counts = { importable: 0, ticked: 0, refunded: 0 };
+            orders.forEach(function (order) {
+                if (leftOut(order)) { counts.refunded++; return; }
+                counts.importable++;
+                if (picked(order)) { counts.ticked++; }
+            });
+            return counts;
+        }
+        /* the summary line and the tick-all box follow the ticks, whether one row changed or all */
+        function refreshHint() {
+            var counts = countsOf();
+            var nothingToImport = orders.length > 0 && counts.refunded === orders.length;
+            if (importButton) {
+                /* nothing to import when every block is refunded or closed: say so instead of
+                   letting the person press a button that only answers "not in the stock" */
+                importButton.hidden = nothingToImport;
+                importButton.textContent = orders.length > 1 ? '导入这些单' : '导入这张单';
+            }
+            if (pickAll) {
+                pickAll.checked = counts.importable > 0 && counts.ticked === counts.importable;
+                pickAll.indeterminate = counts.ticked > 0 && counts.ticked < counts.importable;
+            }
+            if (!batchHint) { return; }
+            if (!orders.length) {
+                batchHint.className = 'hint';
+                batchHint.textContent = '';
+                return;
+            }
+            if (nothingToImport) {
+                batchHint.className = 'error';
+                batchHint.textContent = '这张截图里的单都已退款或交易关闭，按规矩不入库；'
+                    + '真收到货了就手工粘明细建单。';
+                return;
+            }
+            var notes = orders.filter(function (order) {
+                return order.note;
+            }).map(function (order) {
+                return (order.orderNo || '一张单') + '：' + order.note;
+            });
+            batchHint.className = 'hint';
+            var text = orders.length === 1
+                ? '这张截图里就 1 张单'
+                : '这张截图里共 ' + orders.length + ' 张单（已勾选 ' + counts.ticked + ' 张'
+                    + (counts.importable > counts.ticked
+                        ? '，' + (counts.importable - counts.ticked) + ' 张没勾选、不导入' : '')
+                    + '）';
+            batchHint.textContent = text + '，核对后点「'
+                + (orders.length > 1 ? '导入这些单' : '导入这张单') + '」。'
+                + (notes.length ? ' ' + notes.join('；') : '');
+        }
+        function rowOf(key) {
+            return orderRows ? orderRows.querySelector('tr[data-scan-key="' + key + '"]') : null;
+        }
         function showOrders(found) {
             orders = found;
             if (!ordersBox || !orderRows) { return; }
@@ -786,6 +853,20 @@
                 row.setAttribute('data-scan-order', order.orderNo || '');
                 row.setAttribute('data-platform', order.platform || '');
                 var key = 'scan-' + index;
+                row.setAttribute('data-scan-key', key);
+                /* the box the person ticks: only ticked orders are imported, so a personal purchase
+                   (noodles, spices) stays out of the stock without losing the row */
+                var pickCell = document.createElement('td');
+                pickCell.className = 'num';
+                var pick = document.createElement('input');
+                pick.type = 'checkbox';
+                pick.setAttribute('data-scan-pick', key);
+                pick.checked = !leftOut(order) && picked(order);
+                pick.disabled = leftOut(order);
+                pick.title = leftOut(order) ? '已退款或交易关闭，不入库'
+                    : (picked(order) ? '打勾＝导入这张单' : '没打勾＝不导入（私人物品等）');
+                pickCell.appendChild(pick);
+                row.appendChild(pickCell);
                 /* the number of the block on this page: the screenshot can be held next to it, so a
                    block that was read twice or not at all is seen at once (Step 136) */
                 var seq = cell(row, String(index + 1), 'num');
@@ -867,36 +948,16 @@
                     : (order.closed === 'Y' ? '交易关闭，不入库'
                         : (off ? '实付与明细对不上，请核对' : (order.note ? '请核对' : '待导入')));
                 var status = cell(row, statusText);
+                /* the tick decides whether the order is booked in, so the status has to say so too */
+                status.setAttribute('data-status', statusText);
+                if (!kept && !picked(order)) { status.textContent = '不导入（没勾选）'; }
                 if (kept || off || doubtful) { status.className = 'error'; }
                 if (order.note) { status.title = order.note; }
                 orderRows.appendChild(row);
                 orderRows.appendChild(linesRowOf(order, key));
             });
             ordersBox.hidden = false;
-            var nothingToImport = found.length > 0 && found.every(leftOut);
-            if (importButton) {
-                /* nothing to import when every block is refunded or closed: say so instead of
-                   letting the person press a button that only answers "not in the stock" */
-                importButton.hidden = nothingToImport;
-                importButton.textContent = found.length > 1 ? '导入这些单' : '导入这张单';
-            }
-            if (batchHint) {
-                var notes = found.filter(function (order) {
-                    return order.note;
-                }).map(function (order) {
-                    return (order.orderNo || '一张单') + '：' + order.note;
-                });
-                batchHint.className = nothingToImport ? 'error' : 'hint';
-                if (nothingToImport) {
-                    batchHint.textContent = '这张截图里的单都已退款或交易关闭，按规矩不入库；'
-                        + '真收到货了就手工粘明细建单。';
-                    return;
-                }
-                batchHint.textContent = (found.length > 1
-                        ? '这张截图里共 ' + found.length + ' 张单，核对后点「导入这些单」。'
-                        : '这张截图里就 1 张单，核对后点「导入这张单」。')
-                    + (notes.length ? ' ' + notes.join('；') : '');
-            }
+            refreshHint();
         }
         /* the articles of one row are a draft until the person says they are right */
         orderRows.addEventListener('click', function (event) {
@@ -914,13 +975,46 @@
                 removeRow(key);
             }
         });
+        /* a tick says "this one is for the workshop": an unticked row stays in the checklist but is
+           not sent, so a personal purchase (noodles, spices) is left out without deleting the row */
+        orderRows.addEventListener('change', function (event) {
+            var target = event.target;
+            var key = target && target.getAttribute ? target.getAttribute('data-scan-pick') : null;
+            if (!key) { return; }
+            var index = indexOfRow(key);
+            if (index < 0) { return; }
+            var order = orders[index];
+            order.picked = target.checked ? 'Y' : 'N';
+            var row = rowOf(key);
+            var status = row ? row.lastChild : null;
+            if (status && status.getAttribute && !leftOut(order)) {
+                if (!picked(order)) {
+                    status.textContent = '不导入（没勾选）';
+                } else if (status.textContent === '不导入（没勾选）') {
+                    status.textContent = status.getAttribute('data-status') || '待导入';
+                }
+            }
+            refreshHint();
+        });
+        if (pickAll) {
+            pickAll.addEventListener('change', function () {
+                var on = pickAll.checked;
+                orders.forEach(function (order) {
+                    if (leftOut(order)) { return; }
+                    order.picked = on ? 'Y' : 'N';
+                });
+                showOrders(orders);
+            });
+        }
         if (importButton) {
             importButton.addEventListener('click', function () {
                 if (!orders.length) { return; }
                 var params = new URLSearchParams();
                 var wanted = [];
+                var unticked = 0;
                 orders.forEach(function (order) {
                     if (leftOut(order)) { return; }
+                    if (!picked(order)) { unticked++; return; }
                     var index = wanted.length;
                     wanted.push(order);
                     params.append('o' + index + '.orderNo', order.orderNo || '');
@@ -937,11 +1031,13 @@
                     params.append('o' + index + '.shot', order.shot || '');
                     params.append('o' + index + '.shots', shotsOf(order).join(','));
                 });
-                var skipped = orders.length - wanted.length;
+                var skipped = orders.length - wanted.length - unticked;
                 if (!wanted.length) {
                     if (batchHint) {
                         batchHint.className = 'error';
-                        batchHint.textContent = '这几张单都是退款或交易关闭的，按规矩不入库。';
+                        batchHint.textContent = unticked > 0
+                            ? '一行都没勾选，没有要导入的单：在「导入」列里打勾，或者点表头的勾全选。'
+                            : '这几张单都是退款或交易关闭的，按规矩不入库。';
                     }
                     return;
                 }
@@ -985,6 +1081,7 @@
                             batchHint.textContent = '导入完成：' + done + ' 张入库'
                                 + (already > 0 ? '，' + already + ' 张之前已入过（这次没新增）' : '')
                                 + (skipped > 0 ? '，' + skipped + ' 张退款或交易关闭的单按规矩没入' : '')
+                                + (unticked > 0 ? '，' + unticked + ' 张没勾选、没导' : '')
                                 + ((done + already) < wanted.length ? '，其余见每行的原因' : '') + '。';
                         }
                         importButton.className = importButton.className.replace(/\s*\bbusy\b/g, '');
