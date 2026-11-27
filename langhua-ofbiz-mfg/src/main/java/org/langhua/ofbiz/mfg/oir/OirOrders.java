@@ -331,6 +331,38 @@ public final class OirOrders {
     }
 
     /**
+     * The shop platform the page belongs to, as the page itself writes it.
+     *
+     * <p>A 1688 purchase page prints the orange 1688, and its columns read 采购订单 / 货号 /
+     * 已付款金额; a model answering from habit labels it 淘宝, and then a workshop purchase looks like
+     * a retail one on the checklist. The answer is therefore normalised to one of the three names the
+     * page can carry, and anything else is kept as it was said.
+     *
+     * @param raw what the model answered, may be {@code null}
+     * @return 1688 / 天猫 / 淘宝, the trimmed answer when it names another platform, or ""
+     */
+    public static String platformOf(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String text = raw.trim();
+        if (text.isEmpty()) {
+            return "";
+        }
+        String lower = text.toLowerCase(Locale.ROOT);
+        if (lower.contains("1688") || lower.contains("alibaba") || text.contains("阿里巴巴")) {
+            return "1688";
+        }
+        if (lower.contains("tmall") || text.contains("天猫")) {
+            return "天猫";
+        }
+        if (lower.contains("taobao") || text.contains("淘宝")) {
+            return "淘宝";
+        }
+        return text.length() > 20 ? text.substring(0, 20) : text;
+    }
+
+    /**
      * Reads the fields of one order object, keeping it only when it prints its order number.
      *
      * @param text the JSON of that one order
@@ -363,9 +395,9 @@ public final class OirOrders {
         }
         fields.put("orderNo", orderNo.trim());
         fields.put("shop", jsonStringField(text, "shop"));
-        // the shop platform the page names (淘宝 / 天猫): the fields are the same on both, so only the
-        // label travels with the answer
-        fields.put("platform", jsonStringField(text, "platform"));
+        // the shop platform the page names (淘宝 / 天猫 / 1688): the fields are the same on all three,
+        // so only the label travels with the answer
+        fields.put("platform", platformOf(jsonStringField(text, "platform")));
         // the date printed on a shop order is the day it was placed, not the day the parts arrive;
         // older answers used the bare name date, so both are read
         String orderDate = jsonStringField(text, "orderDate");

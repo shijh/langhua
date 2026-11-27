@@ -308,7 +308,8 @@ public final class OirScan {
      * answer is one line per block, so a thinking model has nothing to weigh.
      */
     public static final String HEADER_PROMPT = "Read only the header line of every order block in this"
-            + " picture (the line with 订单号 / 下单时间 / 店铺名称 above the articles) and answer with"
+            + " picture (the line with 订单号 / 下单时间 / 店铺名称 above the articles; on a 1688"
+            + " purchase page the same line reads 订单号 / 采购时间 / 店铺名称 or 供应商) and answer with"
             + " one JSON object only, no prose:"
             + " {\"blocks\":[{\"orderNo\":\"\",\"orderDate\":\"yyyy-MM-dd\",\"shop\":\"\"}]}"
             + " One element per block, top to bottom, in the order the blocks are printed. orderNo is the"
@@ -323,7 +324,7 @@ public final class OirScan {
      * model deliberate (the shop name with or without 天猫, the struck through price), and a thinking
      * model that deliberates spends its whole output budget on the reasoning and answers nothing.
      */
-    public static final String PROMPT = "Read this screenshot of shop orders (淘宝 / 天猫) and answer with one"
+    public static final String PROMPT = "Read this screenshot of shop orders (淘宝 / 天猫 / 1688) and answer with one"
             + " JSON object only, no prose, no explanation:"
             + " {\"orderCount\":\"1\",\"orders\":[{\"orderNo\":\"\",\"shop\":\"\",\"platform\":\"\","
             + "\"orderDate\":\"\",\"paidTotal\":\"\",\"freight\":\"\",\"discount\":\"\","
@@ -339,8 +340,11 @@ public final class OirScan {
             + " the articles of a block all go into that block's items."
             + " orderNo is the order number of that block (after 订单号, or the number the page prints"
             + " for it). shop is the shop name only, without the platform word. platform is which"
-            + " shop platform the page belongs to: 淘宝, 天猫, or empty when nothing"
-            + " says. orderDate is yyyy-MM-dd as printed."
+            + " shop platform the page belongs to: 淘宝, 天猫, or 1688, empty when nothing says."
+            + " A page whose header carries the orange 1688 and whose columns read 采购订单 / 货号 /"
+            + " 已付款金额 is 1688, never 淘宝, however much the seller looks like a shop: a purchase"
+            + " page and a retail page print the same fields, so the platform is the label the page"
+            + " itself shows. orderDate is yyyy-MM-dd as printed."
             + " paidTotal is the money really paid for that order (实付款 / 实付; in a list page the 合计"
             + " of the block). freight is the shipping money of the block (含运费 / 运费), and 0 when the"
             + " page says 免运费 or 包邮."
@@ -402,7 +406,7 @@ public final class OirScan {
      * every rule it is given; with the long prompt a picture of three orders sometimes ended with the
      * output budget spent on the reasoning and a truncated (or empty) answer.
      */
-    public static final String SHORT_PROMPT = "Read the shop orders (淘宝 / 天猫) in this"
+    public static final String SHORT_PROMPT = "Read the shop orders (淘宝 / 天猫 / 1688) in this"
             + " picture. Answer with one JSON object only, no prose:"
             + " {\"orderCount\":\"1\",\"orders\":[{\"orderNo\":\"\",\"shop\":\"\",\"platform\":\"\","
             + "\"orderDate\":\"\",\"paidTotal\":\"\",\"freight\":\"\",\"discount\":\"\","
@@ -414,7 +418,8 @@ public final class OirScan {
             + " rowCount = how many article rows that block prints (six colours = 6), and items has"
             + " one element per printed row, in the order the page prints them (the first item is the"
             + " top row of the block)."
-            + " platform = 淘宝 / 天猫. shop without the platform word."
+            + " platform = 淘宝 / 天猫 / 1688 (the orange 1688 and 采购订单 columns mean 1688, never"
+            + " 淘宝). shop without the platform word."
             + " paidTotal = 实付款 (or 合计). freight = the shipping money (含运费 / 运费)."
             + " discount = the red packet / coupon / 满减 taken off the order, 0 when none."
             + " refunded = Y only when it says 退款成功 / 已退款 / 退款中 / 退货退款 (never for 退货宝 /"

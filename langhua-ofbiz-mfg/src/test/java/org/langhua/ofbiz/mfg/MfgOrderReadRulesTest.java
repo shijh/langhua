@@ -724,6 +724,25 @@ public class MfgOrderReadRulesTest {
     }
 
     @Test
+    public void labelsA1688PurchasePageAs1688() {
+        // a purchase page prints the orange 1688 and 采购订单 / 货号 columns, and its orders are
+        // workshop purchases; a model answering from habit calls every order page 淘宝
+        assertEquals("1688", oneOrder(
+                "{\"orderNo\":\"735263353026053\",\"shop\":\"深圳市顺顺科技有限公司\","
+                + "\"platform\":\"1688\",\"lines\":\"PS-N4B,墨水屏标签 4.2寸,20,200.00\"}").get("platform"));
+        // the same platform under the other names it is written with
+        assertEquals("1688", OirOrders.platformOf("阿里巴巴"));
+        assertEquals("1688", OirOrders.platformOf("1688.com"));
+        assertEquals("天猫", OirOrders.platformOf("天猫商城"));
+        assertEquals("淘宝", OirOrders.platformOf("淘宝"));
+        // an order page that names no platform keeps saying nothing, and a platform nobody has seen
+        // yet is shown as said instead of being squeezed into one of the three
+        assertEquals("", OirOrders.platformOf(null));
+        assertEquals("", OirOrders.platformOf("  "));
+        assertEquals("京东", OirOrders.platformOf(" 京东 "));
+    }
+
+    @Test
     public void readsALongAnswerWithoutBlowingTheStack() {
         // a thinking model can answer with thousands of characters; a pattern based reader
         // overflowed the stack on this and the page showed an empty answer

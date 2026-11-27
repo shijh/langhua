@@ -301,7 +301,7 @@
 </script>
 
 <fieldset id="orderBlock">
-    <legend>从淘宝订单建单并入库（一行一个料，人工核对后提交）</legend>
+    <legend>从淘宝 / 1688 订单建单并入库（一行一个料，人工核对后提交）</legend>
     <p id="scanTools">
         截图识别
         <input type="file" id="orderImage" name="image" accept="image/png,image/jpeg"/>
@@ -336,7 +336,7 @@
         <input type="hidden" name="overwrite" id="overwriteField" value="N"/>
         <input type="hidden" name="refunded" id="refundField" value="N"/>
         <p>
-            订单号 <input type="text" id="orderNoField" name="supplierOrderNo" size="22" placeholder="淘宝订单号"/>
+            订单号 <input type="text" id="orderNoField" name="supplierOrderNo" size="22" placeholder="淘宝 / 1688 订单号"/>
             店铺 <input type="text" id="shopField" name="supplierName" size="18" placeholder="天猫 risym旗舰店"/>
             到货日 <input type="date" id="dateField" name="receiptDate" title="收货那天，不是下单日；留空就是今天"/>
             运费 <input class="narrow" type="text" id="freightField" name="freightAmount" value="0" title="整单运费；截图上写“含运费 ¥0.00”就填 0"/>
