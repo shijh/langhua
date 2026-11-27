@@ -125,6 +125,24 @@ public final class OirShots {
      */
     static final int MERGE_GAP = 40;
 
+    /** How dark a pixel must be to count as ink when the picture column cannot be read at all. */
+    static final int INK = 225;
+
+    /** The smallest side a picture can have on a page the column detector cannot read. */
+    static final int MIN_SQUARE_SIDE = 80;
+
+    /** The largest side such a picture can have: bigger things are banners or blocks of words. */
+    static final int MAX_SQUARE_SIDE = 700;
+
+    /** How many rows a picture may skip before the two parts are two pictures. */
+    static final int SQUARE_ROW_GAP = 3;
+
+    /** The narrowest run of ink that can still be part of a picture. */
+    static final int MIN_INK_RUN = 40;
+
+    /** How many blank columns may sit inside one picture when it is cut by ink. */
+    static final int INK_GAP = 6;
+
     private OirShots() {
     }
 
@@ -153,7 +171,9 @@ public final class OirShots {
         int width = page.getWidth();
         int column = pictureColumn(runsOf(page, from, to, 0, (int) (width * SEARCH_SHARE), Mode.COLOUR));
         if (column < 0) {
-            return Collections.emptyList();
+            // a page whose pictures are small next to red prices and badges (a 京东 order list) gives no
+            // column at all; it is read as blocks of ink instead of by column
+            return smallPicturesOf(page);
         }
         List<int[]> boxes = new ArrayList<>();
         int xFrom = Math.max(0, column - PICTURE_MARGIN / 2);
@@ -181,6 +201,115 @@ public final class OirShots {
             boxes.add(boxAround(run, column, page, reach, Math.min(above, below)));
         }
         return boxes;
+    }
+
+    /**
+     * The pictures of a page whose column cannot be read.
+     *
+     * <p>A 京东 order list prints thumbnails a couple of hundred pixels wide beside rows that also carry
+     * a red price, a red badge and a coloured status, so the colourful run of a block reaches from the
+     * picture into the words and no two blocks agree on a left edge: {@link #pictureColumn} answers -1
+     * and the page of six orders used to give no picture at all. Here the page is read as blocks of ink
+     * instead: a picture is a body of pixels that are not white, joined side by side and stacked, tall
+     * and wide enough to be a photograph, and not wide and flat like a line of words or a banner.
+     *
+     * @param page the screenshot
+     * @return the boxes, top to bottom; empty when the page shows nothing that looks like a picture
+     */
+    private static List<int[]> smallPicturesOf(BufferedImage page) {
+        int width = page.getWidth();
+        int height = page.getHeight();
+        int xTo = Math.min(width, (int) Math.round(width * SEARCH_SHARE));
+        List<int[]> open = new ArrayList<>();
+        List<int[]> done = new ArrayList<>();
+        for (int y = 0; y < height; y++) {
+            for (int[] run : inkRunsOf(page, y, xTo)) {
+                int[] matches = null;
+                int bestOverlap = 0;
+                for (int[] blob : open) {
+                    if (blob[3] < y - SQUARE_ROW_GAP) {
+                        continue;
+                    }
+                    int overlap = Math.min(blob[1], run[1]) - Math.max(blob[0], run[0]);
+                    if (overlap > bestOverlap) {
+                        bestOverlap = overlap;
+                        matches = blob;
+                    }
+                }
+                if (matches == null) {
+                    open.add(new int[] {run[0], run[1], y, y});
+                } else {
+                    matches[0] = Math.min(matches[0], run[0]);
+                    matches[1] = Math.max(matches[1], run[1]);
+                    matches[3] = y;
+                }
+            }
+            for (int i = open.size() - 1; i >= 0; i--) {
+                if (open.get(i)[3] < y - SQUARE_ROW_GAP) {
+                    done.add(open.remove(i));
+                }
+            }
+        }
+        done.addAll(open);
+        List<int[]> boxes = new ArrayList<>();
+        for (int[] blob : done) {
+            int w = blob[1] - blob[0] + 1;
+            int h = blob[3] - blob[2] + 1;
+            if (w < MIN_SQUARE_SIDE || h < MIN_SQUARE_SIDE || w > MAX_SQUARE_SIDE
+                    || h > MAX_SQUARE_SIDE || w > h * 2 || h > w * 2) {
+                continue;
+            }
+            int side = Math.max(w, h);
+            int x0 = Math.max(0, blob[0] - PICTURE_MARGIN / 2);
+            int y0 = Math.max(0, (blob[2] + blob[3]) / 2 - side / 2);
+            boxes.add(new int[] {x0, y0, Math.min(width, x0 + side), Math.min(height, y0 + side)});
+        }
+        // one picture on a page says nothing about a layout, and a box guessed from it crops the wrong
+        // thing: the receipt keeps the whole screenshot instead (the same rule the column detector
+        // follows)
+        return boxes.size() < 2 ? new ArrayList<int[]>() : boxes;
+    }
+
+    /**
+     * The runs of ink on one row, up to a column.
+     *
+     * <p>Ink is anything clearly darker than the white of the page; small white gaps are passed over,
+     * because a photograph printed on a white card has white stripes through it. A run wider than
+     * {@link #MAX_SQUARE_SIDE} is a line of words or a band of the page - never a thumbnail - and is left
+     * out, or the pale band an order prints its sub-orders in would join a picture to the whole page and
+     * the picture would be dropped for being too large.
+     *
+     * @param page the screenshot
+     * @param y the row
+     * @param xTo the column the search stops at
+     * @return the runs, left to right
+     */
+    private static List<int[]> inkRunsOf(BufferedImage page, int y, int xTo) {
+        List<int[]> runs = new ArrayList<>();
+        int start = -1;
+        int gap = 0;
+        for (int x = 0; x < xTo; x++) {
+            int rgb = page.getRGB(x, y);
+            boolean ink = ((rgb >> 16) & 0xFF) < INK || ((rgb >> 8) & 0xFF) < INK || (rgb & 0xFF) < INK;
+            if (ink) {
+                if (start < 0) {
+                    start = x;
+                }
+                gap = 0;
+            } else if (start >= 0 && ++gap > INK_GAP) {
+                int width = x - gap - start + 1;
+                if (width >= MIN_INK_RUN && width <= MAX_SQUARE_SIDE) {
+                    runs.add(new int[] {start, x - gap});
+                }
+                start = -1;
+                gap = 0;
+            }
+        }
+        int width = xTo - start;
+        if (start >= 0 && width >= MIN_INK_RUN && width <= MAX_SQUARE_SIDE) {
+            runs.add(new int[] {start, xTo - 1});
+        }
+        return runs;
     }
 
     /**

@@ -366,6 +366,82 @@ public class MfgOrderReadRulesTest {
     }
 
     @Test
+    public void keepsTheParcelOfEveryArticleRow() {
+        // the expanded rows show which parcel each article came from: the answer carries it per item
+        Map<String, String> split = oneOrder(
+                "{\"orderNo\":\"3686417002994621\",\"subOrders\":\"3686417012452737,3686417002992764\","
+                + "\"items\":[{\"code\":\"MB-B550M\",\"name\":\"主板\",\"qty\":\"1\",\"amount\":\"838.51\","
+                + "\"subOrder\":\"3686417012452737\"},"
+                + "{\"code\":\"TX7\",\"name\":\"导热膏\",\"qty\":\"1\",\"amount\":\"8.89\","
+                + "\"subOrder\":\"3686417002992764\"}]}");
+        assertEquals("3686417012452737,3686417002992764", split.get("lineSubOrders"));
+        assertEquals(2, split.get("lines").split("\n").length);
+        // an order that was not split carries none
+        assertNull(oneOrder("{\"orderNo\":\"42\",\"lines\":\"X,part,1,1.00\"}").get("lineSubOrders"));
+    }
+
+    @Test
+    public void keepsThePicturesOfBothReadsOfOneBlock() {
+        // the same block read twice: each read filed the picture of its own rows, and the merged order
+        // must keep both - a 京东 拆单块 printed two pictures and the checklist showed one
+        assertEquals("SCAN-1,SCAN-2", OirOrders.joinShots("SCAN-1", "SCAN-2", 2));
+        // the overlap of two reads shows the same picture twice
+        assertEquals("SCAN-1,SCAN-2", OirOrders.joinShots("SCAN-1,SCAN-2", "SCAN-2", 2));
+        // never more pictures than the block prints rows
+        assertEquals("SCAN-1", OirOrders.joinShots("SCAN-1", "SCAN-2", 1));
+        assertEquals("", OirOrders.joinShots(null, null, 2));
+    }
+
+    @Test
+    public void keepsTheParcelNumbersOfASplitJDOrder() {
+        // 京东 prints 子单号 rows under an order it split for delivery: the numbers travel with the
+        // order so the receipt note can say which parcel its lines came from
+        assertEquals("3686417012452737,3686417002992764",
+                OirOrders.subOrdersOf("3686417012452737, 3686417002992764"));
+        assertEquals("3686417012452737", OirOrders.subOrdersOf(" 3686417012452737 "));
+        assertEquals("", OirOrders.subOrdersOf(""));
+        assertEquals("", OirOrders.subOrdersOf(null));
+        Map<String, String> split = oneOrder(
+                "{\"orderNo\":\"3686417002994621\",\"subOrders\":\"3686417012452737,3686417002992764\","
+                + "\"lines\":\"A,主板,1,838.51\\nB,导热膏,1,8.89\"}");
+        assertEquals("3686417012452737,3686417002992764", split.get("subOrders"));
+        assertEquals(2, split.get("lines").split("\n").length);
+    }
+
+    @Test
+    public void findsTheSmallPicturesOfAPageWithoutAPictureColumn() {
+        // a 京东 order list prints thumbnails a couple of hundred pixels wide beside red prices and
+        // badges, so no two blocks share a left edge of colour and the column detector gives up (that
+        // page of six orders showed no picture at all); the thumbnails are found as blocks of ink
+        BufferedImage page = new BufferedImage(400, 900, BufferedImage.TYPE_INT_RGB);
+        java.awt.Graphics2D pen = page.createGraphics();
+        pen.setColor(java.awt.Color.WHITE);
+        pen.fillRect(0, 0, 400, 900);
+        pen.setColor(new java.awt.Color(120, 120, 130));
+        pen.fillRect(20, 100, 140, 140);
+        pen.fillRect(20, 400, 140, 140);
+        pen.fillRect(20, 700, 140, 140);
+        pen.dispose();
+        List<int[]> boxes = OirShots.boxesOf(page);
+        assertEquals(3, boxes.size());
+        for (int[] box : boxes) {
+            int w = box[2] - box[0];
+            int h = box[3] - box[1];
+            assertTrue("a box stays about the size of the picture, got " + w + "x" + h, w >= 140 && h >= 140);
+            assertTrue("a box never grows into its neighbours, got " + w + "x" + h, w <= 240 && h <= 240);
+        }
+        // one picture on a page still says nothing about a layout: no box rather than a guess
+        BufferedImage one = new BufferedImage(400, 400, BufferedImage.TYPE_INT_RGB);
+        java.awt.Graphics2D single = one.createGraphics();
+        single.setColor(java.awt.Color.WHITE);
+        single.fillRect(0, 0, 400, 400);
+        single.setColor(new java.awt.Color(120, 120, 130));
+        single.fillRect(20, 100, 140, 140);
+        single.dispose();
+        assertEquals(0, OirShots.boxesOf(one).size());
+    }
+
+    @Test
     public void handsThePicturesOfOneBlockToItsOrders() {
         List<int[]> boxes = OirShots.boxesOf(shopPage(3, java.awt.Color.BLUE));
         // the first block prints rows 0..600, the second 600..1200
@@ -740,6 +816,32 @@ public class MfgOrderReadRulesTest {
         assertEquals("", OirOrders.platformOf(null));
         assertEquals("", OirOrders.platformOf("  "));
         assertEquals("京东", OirOrders.platformOf(" 京东 "));
+    }
+
+    @Test
+    public void makesASmallScreenshotReadable() throws IOException {
+        // a whole shop page squeezed into 300 pixels: every digit is a few rows tall, and the model
+        // then answers made-up order numbers and amounts - a narrow picture is widened before it is
+        // sent (the slices keep the rows they were cut from, only the bytes on the wire change)
+        byte[] small = OirScan.readableImage(png(300, 900));
+        BufferedImage widened = ImageIO.read(new java.io.ByteArrayInputStream(small));
+        assertTrue("a 300 pixel page must be widened, got " + widened.getWidth(),
+                widened.getWidth() >= OirScan.MIN_SLICE_WIDTH);
+        // a page already wide enough travels as it is, byte for byte
+        byte[] wide = png(1600, 400);
+        assertTrue(wide == OirScan.readableImage(wide));
+    }
+
+    @Test
+    public void labelsAJDOrderPageAsJD() {
+        // a 京东 page prints 订单编号 / 下单时间 / 店铺 / 订单状态 and the red dog; the same model that
+        // called a 1688 page 淘宝 used to call this one 淘宝 too
+        assertEquals("京东", oneOrder(
+                "{\"orderNo\":\"3690417004510385\",\"shop\":\"\",\"platform\":\"京东\","
+                + "\"lines\":\"MB-B760M,精粤 B760M 主板,1,395.10\"}").get("platform"));
+        assertEquals("京东", OirOrders.platformOf("京东"));
+        assertEquals("京东", OirOrders.platformOf("jd.com"));
+        assertEquals("京东", OirOrders.platformOf("JD"));
     }
 
     @Test

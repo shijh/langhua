@@ -264,6 +264,12 @@ public final class MfgReceiptEvents {
                 context.put("discountAmount", value(parameters, i, "discount"));
                 context.put("lines", value(parameters, i, "lines"));
                 context.put("refunded", value(parameters, i, "refunded"));
+                // a 京东 order split for delivery carries the numbers of its parcels: the receipt says
+                // them in its note, so the person can put the boxes against the document
+                String subOrders = value(parameters, i, "subOrders");
+                if (subOrders != null && !subOrders.trim().isEmpty()) {
+                    context.put("note", "拆单：子单 " + subOrders.trim().replace(",", "、"));
+                }
                 // the picture the shop printed next to this order, already cut out of the screenshot
                 // and filed under this id: the receipt line points at it and shows it
                 context.put("shot", value(parameters, i, "shot"));

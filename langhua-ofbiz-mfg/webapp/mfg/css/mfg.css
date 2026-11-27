@@ -927,3 +927,12 @@ tr.saved-row td {
 #productProjects th, #productProjects td {
     white-space: nowrap;
 }
+
+/* the parcel number a split JD order prints for one article row: 16 digits, never wrapped and
+   never cut in the expanded row (Step 328) */
+td.subno {
+    max-width: 9em;
+    word-break: break-all;
+    font-size: .82em;
+    color: var(--fg-muted);
+}

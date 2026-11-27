@@ -331,6 +331,37 @@ public final class OirOrders {
     }
 
     /**
+     * The parcel numbers of a 京东 order that was split for delivery, cleaned up.
+     *
+     * <p>The page prints them as 子单号：&lt;digits&gt; rows under the order; the model answers them as one
+     * comma separated string (or as a list with spaces), so what comes back is reduced to the numbers
+     * themselves and at most five of them.
+     *
+     * @param raw what the model answered, may be {@code null}
+     * @return the numbers, comma separated, empty when the order was not split
+     */
+    public static String subOrdersOf(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        StringBuilder numbers = new StringBuilder();
+        for (String part : raw.split("[,，;；\\s]+")) {
+            String number = part.trim();
+            if (number.isEmpty() || !number.matches("[0-9]{6,24}")) {
+                continue;
+            }
+            if (numbers.length() > 0) {
+                numbers.append(',');
+            }
+            numbers.append(number);
+            if (numbers.toString().split(",").length >= 5) {
+                break;
+            }
+        }
+        return numbers.toString();
+    }
+
+    /**
      * The shop platform the page belongs to, as the page itself writes it.
      *
      * <p>A 1688 purchase page prints the orange 1688, and its columns read 采购订单 / 货号 /
@@ -355,6 +386,10 @@ public final class OirOrders {
         }
         if (lower.contains("tmall") || text.contains("天猫")) {
             return "天猫";
+        }
+        if (lower.contains("jd.com") || lower.contains("jingdong") || lower.equals("jd")
+                || text.contains("京东")) {
+            return "京东";
         }
         if (lower.contains("taobao") || text.contains("淘宝")) {
             return "淘宝";
@@ -395,9 +430,13 @@ public final class OirOrders {
         }
         fields.put("orderNo", orderNo.trim());
         fields.put("shop", jsonStringField(text, "shop"));
-        // the shop platform the page names (淘宝 / 天猫 / 1688): the fields are the same on all three,
-        // so only the label travels with the answer
+        // the shop platform the page names (淘宝 / 天猫 / 1688 / 京东): the fields are the same on all
+        // of them, so only the label travels with the answer
         fields.put("platform", platformOf(jsonStringField(text, "platform")));
+        // the parcels of a 京东 order that was split ("拆分为以下订单"): their numbers travel with the
+        // order, so the receipt can say which parcel its lines came from
+        String subOrders = subOrdersOf(jsonStringField(text, "subOrders"));
+        fields.put("subOrders", subOrders);
         // the date printed on a shop order is the day it was placed, not the day the parts arrive;
         // older answers used the bare name date, so both are read
         String orderDate = jsonStringField(text, "orderDate");
@@ -422,7 +461,85 @@ public final class OirOrders {
             return null;
         }
         fields.put("lines", lines.trim());
+        // which parcel each row came from, one place per row: the expanded rows show it beside the
+        // article, so a person can tell which box a part belongs to (京东 拆单)
+        String lineSubOrders = lineSubOrdersOf(text);
+        if (!lineSubOrders.isEmpty()) {
+            fields.put("lineSubOrders", lineSubOrders);
+            if (subOrders.isEmpty()) {
+                // the order-level list is what the receipt note says: build it from the rows when the
+                // model only named the parcel of each article
+                StringBuilder all = new StringBuilder();
+                for (String parcel : lineSubOrders.split(",")) {
+                    if (parcel.trim().isEmpty() || all.indexOf(parcel) >= 0) {
+                        continue;
+                    }
+                    if (all.length() > 0) {
+                        all.append(',');
+                    }
+                    all.append(parcel);
+                }
+                fields.put("subOrders", all.toString());
+            }
+        }
+        // a split order names its parcels: when fewer article rows came back than parcels were read,
+        // one of them was dropped and only a person can tell which - say so instead of booking it
+        int parcels = subOrders.isEmpty() ? 0 : subOrders.split(",").length;
+        int rows = linesIn(lines.trim());
+        if (parcels > rows) {
+            fields.put("note", "拆单块写了 " + parcels + " 个子单，却只读到 " + rows
+                    + " 行明细，请对着截图核对（点开「1 ▸」补行再导入）");
+        }
         return fields;
+    }
+
+    /**
+     * The parcel each article row came from, in the same order as the rows.
+     *
+     * <p>A 京东 order split for delivery prints one 子单号 line per parcel and the articles of that
+     * parcel under it: the row carries its parcel so the checklist can put them side by side, and a
+     * person can see which article belongs to which box. The list lines up with
+     * {@link #itemsIn(String)} - a row the model left without a parcel keeps an empty place, so line k
+     * still belongs to entry k.
+     *
+     * @param text the JSON of one order
+     * @return the parcel numbers, comma separated with empty places kept; {@code ""} when none
+     */
+    public static String lineSubOrdersOf(String text) {
+        int at = text.indexOf("\"items\"");
+        if (at < 0) {
+            return "";
+        }
+        int arrayStart = text.indexOf('[', at);
+        if (arrayStart < 0) {
+            return "";
+        }
+        int arrayEnd = matchingBracket(text, arrayStart);
+        if (arrayEnd < 0) {
+            return "";
+        }
+        List<String> parcels = new ArrayList<>();
+        boolean any = false;
+        for (String item : objectTexts(text.substring(arrayStart + 1, arrayEnd), 0)) {
+            String code = jsonStringField(item, "code");
+            String name = jsonStringField(item, "name");
+            String qty = jsonStringField(item, "qty");
+            if (qty == null) {
+                qty = jsonStringField(item, "quantity");
+            }
+            String amount = jsonStringField(item, "amount");
+            if (code == null && name == null && qty == null && amount == null) {
+                continue;
+            }
+            String parcel = subOrdersOf(jsonStringField(item, "subOrder"));
+            if (parcel.isEmpty() || parcel.indexOf(',') >= 0) {
+                // one row is printed under one parcel; a list here is not a mapping
+                parcel = parcel.indexOf(',') < 0 ? parcel : parcel.substring(0, parcel.indexOf(','));
+            }
+            any = any || !parcel.isEmpty();
+            parcels.add(parcel);
+        }
+        return any ? String.join(",", parcels) : "";
     }
 
     /**
@@ -2420,6 +2537,14 @@ public final class OirOrders {
                     continue;
                 }
                 kept.put("lines", joinRows(kept.get("lines"), order.get("lines")));
+                // a block cut in two by a slice: each read filed the pictures of its own rows, so the
+                // merged order keeps the pictures of both reads (a 京东 拆单块 printed two pictures and
+                // showed one until this joined them)
+                String shots = joinShots(kept.get("shots"), order.get("shots"), linesIn(kept.get("lines")));
+                if (!shots.isEmpty()) {
+                    kept.put("shots", shots);
+                    kept.put("shot", shots.indexOf(',') < 0 ? shots : shots.substring(0, shots.indexOf(',')));
+                }
                 if (halvesOfOneBlock) {
                     // the block printed one 实付款 and two article rows: the two objects carry that one
                     // amount between them, and the note says where the second row came from
@@ -2428,8 +2553,8 @@ public final class OirOrders {
                     String why = "同一订单号被读成了两张单（一块的两段），已并回一张，实付按两笔相加，请对着截图核对";
                     kept.put("note", already == null || already.trim().isEmpty() ? why : already + "；" + why);
                 }
-                for (String field : new String[] {"platform", "shop", "orderDate", "freight",
-                        "paidTotal", "discount", "refunded", "closed"}) {
+                for (String field : new String[] {"platform", "subOrders", "lineSubOrders", "shop",
+                        "orderDate", "freight", "paidTotal", "discount", "refunded", "closed"}) {
                     String value = kept.get(field);
                     if (value == null || value.trim().isEmpty()) {
                         kept.put(field, order.get(field));
@@ -2895,6 +3020,90 @@ public final class OirOrders {
             }
         }
         return String.join("\n", rows);
+    }
+
+    /**
+     * Cuts the picture list of every order down to the rows it prints.
+     *
+     * <p>Two reads of one block file their own pictures (and their own copy of the rows), so after the
+     * duplicate rows are dropped the list can hold a picture too many: a 京东 拆单块 with two parcels
+     * showed three pictures. One picture is printed beside each row, so the rows decide.
+     *
+     * @param orders the orders about to be handed to the page
+     */
+    public static void trimShots(List<Map<String, String>> orders) {
+        if (orders == null) {
+            return;
+        }
+        for (Map<String, String> order : orders) {
+            String shots = order.get("shots");
+            if (shots == null) {
+                continue;
+            }
+            int rows = linesIn(order.get("lines"));
+            String trimmed = joinShots(shots, null, rows);
+            if (trimmed.isEmpty()) {
+                order.remove("shots");
+                order.remove("shot");
+            } else {
+                order.put("shots", trimmed);
+                order.put("shot", trimmed.indexOf(',') < 0 ? trimmed
+                        : trimmed.substring(0, trimmed.indexOf(',')));
+            }
+        }
+    }
+
+    /**
+     * The pictures of a block that was read twice.
+     *
+     * <p>Two reads of one order file the pictures of their own rows: the merged order has to keep both
+     * sets, in order and without repeats, or a picture is silently lost. A 京东 拆单块 printed two
+     * pictures and the checklist showed one until this joined them.
+     *
+     * @param kept the pictures the order already has, comma separated
+     * @param fresh the pictures of the other read, comma separated
+     * @param articles how many article rows the merged order prints, the most pictures it can keep
+     * @return the pictures, comma separated, empty when neither read filed one
+     */
+    public static String joinShots(String kept, String fresh, int articles) {
+        java.util.LinkedHashSet<String> ids = new java.util.LinkedHashSet<>();
+        for (String side : new String[] {kept, fresh}) {
+            if (side == null) {
+                continue;
+            }
+            for (String id : side.split(",")) {
+                String trimmed = id.trim();
+                if (!trimmed.isEmpty()) {
+                    ids.add(trimmed);
+                }
+            }
+        }
+        StringBuilder joined = new StringBuilder();
+        int count = 0;
+        for (String id : ids) {
+            if (articles > 0 && count >= articles) {
+                break;
+            }
+            if (joined.length() > 0) {
+                joined.append(',');
+            }
+            joined.append(id);
+            count++;
+        }
+        return joined.toString();
+    }
+
+    /**
+     * How many article rows a block prints.
+     *
+     * @param lines the tab separated rows of the order
+     * @return the rows, 0 when there are none
+     */
+    static int linesIn(String lines) {
+        if (lines == null || lines.trim().isEmpty()) {
+            return 0;
+        }
+        return lines.split("\n").length;
     }
 
     /**

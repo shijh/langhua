@@ -301,7 +301,7 @@
 </script>
 
 <fieldset id="orderBlock">
-    <legend>从淘宝 / 1688 订单建单并入库（一行一个料，人工核对后提交）</legend>
+    <legend>从淘宝 / 1688 / 京东 订单建单并入库（一行一个料，人工核对后提交）</legend>
     <p id="scanTools">
         截图识别
         <input type="file" id="orderImage" name="image" accept="image/png,image/jpeg"/>
@@ -620,10 +620,11 @@
             var table = document.createElement('table');
             table.className = 'inner';
             var head = document.createElement('tr');
-            ['图', '料号', '名称', '数量', '金额'].forEach(function (title, index) {
+            ['图', '料号', '名称', '数量', '金额', '子单号'].forEach(function (title, index) {
                 var th = document.createElement('th');
                 th.textContent = title;
-                if (index > 2) { th.className = 'num'; }
+                // the two money columns are numbers; the parcel number is not
+                if (index === 3 || index === 4) { th.className = 'num'; }
                 head.appendChild(th);
             });
             table.appendChild(head);
@@ -653,6 +654,15 @@
                 amount.className = 'num';
                 amount.textContent = cells.length >= 4 ? cells[cells.length - 1] : line;
                 tr.appendChild(amount);
+                /* the parcel this row came from: a 京东 order split for delivery prints one 子单号 per
+                   parcel, and the row is what has to be matched with the box */
+                var parcel = document.createElement('td');
+                parcel.className = 'subno';
+                parcel.textContent = parcelOf(order, lineIndex);
+                if (parcel.textContent) {
+                    parcel.setAttribute('data-scan-line-sub', parcel.textContent);
+                }
+                tr.appendChild(parcel);
                 table.appendChild(tr);
             });
             cellHolder.appendChild(table);
@@ -696,6 +706,11 @@
             cellHolder.appendChild(editor);
             holder.appendChild(cellHolder);
             return holder;
+        }
+        /* the parcel one article row was printed under, when the shop split the order for delivery */
+        function parcelOf(order, index) {
+            var list = (order.lineSubOrders || '').split(',');
+            return index < list.length ? list[index].trim() : '';
         }
         function inputOf(key, what, value, size) {
             var input = document.createElement('input');
@@ -891,10 +906,24 @@
                     picture.appendChild(stack);
                 }
                 row.appendChild(picture);
-                cell(row, order.orderNo || '（没读到单号）');
-                /* the platform is printed next to the shop (淘宝 / 天猫); the store itself stays
-                   untouched for the import */
-                cell(row, order.platform ? (order.platform + ' · ' + (order.shop || '')) : (order.shop || ''));
+                var numberCell = cell(row, order.orderNo || '（没读到单号）');
+                /* a 京东 order split for delivery prints 子单号 rows: they are shown under the number, so
+                   the person can compare them with the boxes, and the import keeps them in the note;
+                   which row belongs to which parcel is written in the expanded rows */
+                if ((order.subOrders || '').trim()) {
+                    numberCell.setAttribute('data-scan-subs', order.subOrders.trim());
+                    var subHint = document.createElement('div');
+                    subHint.className = 'hint';
+                    subHint.textContent = '拆单 ' + order.subOrders.trim().split(',').length + ' 个子单';
+                    numberCell.appendChild(subHint);
+                }
+                /* the platform is printed next to the shop (淘宝 / 天猫 / 1688 / 京东); the store itself
+                   stays untouched for the import. A 京东 self run block prints only 京东 as its store,
+                   so the two are the same word there and are shown once instead of 京东 · 京东 */
+                var platform = (order.platform || '').trim();
+                var store = (order.shop || '').trim();
+                cell(row, store && platform && store !== platform
+                    ? (platform + ' · ' + store) : (store || platform));
                 /* the date on a shop order is the day it was placed; the parcel is taken to have come
                    three days later (never later than today), and that is what gets written - so say
                    it here, or a 2018 order looks like it arrived today */
@@ -1028,6 +1057,7 @@
                     // the pictures the shop printed next to this order, cut out of the screenshot: one
                     // per article, so line k of the receipt keeps picture k (nothing to copy, the bytes
                     // sit once under their id)
+                    params.append('o' + index + '.subOrders', order.subOrders || '');
                     params.append('o' + index + '.shot', order.shot || '');
                     params.append('o' + index + '.shots', shotsOf(order).join(','));
                 });

@@ -56,6 +56,7 @@ import javax.servlet.http.HttpServletResponse;
 
 import java.awt.Color;
 import java.awt.Graphics2D;
+import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 
 import org.apache.ofbiz.base.util.Debug;
@@ -92,6 +93,16 @@ public final class OirScan {
      * not because of the call.
      */
     public static final int MAX_IMAGE_BYTES = 32 * 1024 * 1024;
+
+    /**
+     * A picture narrower than this is scaled up before the model reads it: a whole shop page squeezed
+     * into 768 pixels prints its order numbers and prices a few rows tall, and the answer then carries
+     * made-up digits.
+     */
+    public static final int MIN_SLICE_WIDTH = 1000;
+
+    /** A scaled slice never exceeds this many pixels, so the payload stays inside the service limit. */
+    private static final long MAX_SCALED_PIXELS = 6_000_000L;
 
     /**
      * How much one call may carry. A slice of a long page is cut out of the picture and written as
@@ -309,7 +320,8 @@ public final class OirScan {
      */
     public static final String HEADER_PROMPT = "Read only the header line of every order block in this"
             + " picture (the line with 订单号 / 下单时间 / 店铺名称 above the articles; on a 1688"
-            + " purchase page the same line reads 订单号 / 采购时间 / 店铺名称 or 供应商) and answer with"
+            + " purchase page the same line reads 订单号 / 采购时间 / 店铺名称 or 供应商; on a 京东 page"
+            + " it reads 订单编号 / 下单时间 / 店铺) and answer with"
             + " one JSON object only, no prose:"
             + " {\"blocks\":[{\"orderNo\":\"\",\"orderDate\":\"yyyy-MM-dd\",\"shop\":\"\"}]}"
             + " One element per block, top to bottom, in the order the blocks are printed. orderNo is the"
@@ -324,11 +336,11 @@ public final class OirScan {
      * model deliberate (the shop name with or without 天猫, the struck through price), and a thinking
      * model that deliberates spends its whole output budget on the reasoning and answers nothing.
      */
-    public static final String PROMPT = "Read this screenshot of shop orders (淘宝 / 天猫 / 1688) and answer with one"
+    public static final String PROMPT = "Read this screenshot of shop orders (淘宝 / 天猫 / 1688 / 京东) and answer with one"
             + " JSON object only, no prose, no explanation:"
             + " {\"orderCount\":\"1\",\"orders\":[{\"orderNo\":\"\",\"shop\":\"\",\"platform\":\"\","
-            + "\"orderDate\":\"\",\"paidTotal\":\"\",\"freight\":\"\",\"discount\":\"\","
-            + "\"refunded\":\"\",\"closed\":\"\",\"rowCount\":\"\",\"items\":[{\"code\":\"\",\"name\":\"\",\"qty\":\"\",\"price\":\"\",\"times\":\"\",\"amount\":\"\"}]}]}"
+            + "\"subOrders\":\"\",\"orderDate\":\"\",\"paidTotal\":\"\",\"freight\":\"\",\"discount\":\"\","
+            + "\"refunded\":\"\",\"closed\":\"\",\"rowCount\":\"\",\"items\":[{\"code\":\"\",\"name\":\"\",\"qty\":\"\",\"price\":\"\",\"times\":\"\",\"amount\":\"\",\"subOrder\":\"\"}]}]}"
             + " orderCount is how many order blocks the picture shows; orders has one element per"
             + " block, top to bottom, and items has one element per article of that order - two"
             + " products are two elements, never one. rowCount is how many article rows that block"
@@ -339,12 +351,32 @@ public final class OirScan {
             + " One block carries one order number, so the same number never comes back on two elements:"
             + " the articles of a block all go into that block's items."
             + " orderNo is the order number of that block (after 订单号, or the number the page prints"
-            + " for it). shop is the shop name only, without the platform word. platform is which"
-            + " shop platform the page belongs to: 淘宝, 天猫, or 1688, empty when nothing says."
+            + " for it). shop is the shop name only, without the platform word - on a 京东 page the"
+            + " store printed after 店铺, and empty when the block prints no store at all (a self run"
+            + " item only says 京东, which is the platform, not a store)."
+            + " platform is which shop platform the page belongs to: 淘宝, 天猫, 1688 or 京东, empty when"
+            + " nothing says."
             + " A page whose header carries the orange 1688 and whose columns read 采购订单 / 货号 /"
             + " 已付款金额 is 1688, never 淘宝, however much the seller looks like a shop: a purchase"
             + " page and a retail page print the same fields, so the platform is the label the page"
-            + " itself shows. orderDate is yyyy-MM-dd as printed."
+            + " itself shows. A page whose header carries 京东 (京东的红色狗 logo / 订单中心) and whose"
+            + " columns read 订单编号 / 下单时间 / 店铺 / 订单状态 (已完成 / 已付款) is 京东, never 淘宝;"
+            + " such a block prints 订单号：<digits> followed by the store name on that line, and its"
+            + " money is the red ¥ amount printed beside the goods - a 京东 block may also print"
+            + " 订单金额 in its header, and paidTotal is never that one."
+            + " A 京东 order that says 拆分为以下订单 prints 子单号：<digits> rows under it: those rows are"
+            + " the parcels of the order above, not orders of their own - an orderNo is never a 子单号,"
+            + " and the block's items are the goods printed under its 子单号 rows, one element per printed"
+            + " row with that row's money, while its paidTotal is the 订单金额 of the whole order."
+            + " subOrders is the 子单号 of those parcels, comma separated, empty when the page prints none;"
+            + " every item also carries subOrder, the 子单号 line it was printed under, so the article and"
+            + " its parcel stay together."
+            + " Example: a block reads 订单号 3686417002994621, 订单金额 ¥847.90, then 子单号"
+            + " 3686417012452737 with 华硕 B550M 838.51 and 子单号 3686417002992764 with 利民 TX7 8.89 -"
+            + " that is ONE order: orderNo 3686417002994621, paidTotal 847.90, two items (838.51 and 8.89),"
+            + " subOrders \"3686417012452737,3686417002992764\" - never one item of 847.90 and never two"
+            + " orders."
+            + " orderDate is yyyy-MM-dd as printed."
             + " paidTotal is the money really paid for that order (实付款 / 实付; in a list page the 合计"
             + " of the block). freight is the shipping money of the block (含运费 / 运费), and 0 when the"
             + " page says 免运费 or 包邮."
@@ -353,7 +385,8 @@ public final class OirScan {
             + " refunded is Y only when the money went back: 退款成功 / 已退款 / 退款中 / 退货退款."
             + " closed is Y when the badge says 交易关闭 / 已取消 / 交易失败 - the deal never went"
             + " through, usually because it was never paid - and N when it says 交易成功; the two are"
-            + " different states, so a closed order has refunded N and a refunded one closed N."
+            + " different states, so a closed order has refunded N and a refunded one closed N. A 京东"
+            + " page prints 已完成 / 已付款 / 待收货 as N and only 交易关闭 / 已取消 / 交易失败 as Y."
             + " 7天无理由退货 / 退货宝 / 退换货 are the shop's policy printed on every"
             + " row, not the state of the order: never answer Y for those."
             + " In items, quantity is how many pieces were bought: Taobao sells resistors and"
@@ -406,25 +439,30 @@ public final class OirScan {
      * every rule it is given; with the long prompt a picture of three orders sometimes ended with the
      * output budget spent on the reasoning and a truncated (or empty) answer.
      */
-    public static final String SHORT_PROMPT = "Read the shop orders (淘宝 / 天猫 / 1688) in this"
+    public static final String SHORT_PROMPT = "Read the shop orders (淘宝 / 天猫 / 1688 / 京东) in this"
             + " picture. Answer with one JSON object only, no prose:"
             + " {\"orderCount\":\"1\",\"orders\":[{\"orderNo\":\"\",\"shop\":\"\",\"platform\":\"\","
-            + "\"orderDate\":\"\",\"paidTotal\":\"\",\"freight\":\"\",\"discount\":\"\","
+            + "\"subOrders\":\"\",\"orderDate\":\"\",\"paidTotal\":\"\",\"freight\":\"\",\"discount\":\"\","
             + "\"refunded\":\"Y or N\",\"closed\":\"Y or N\",\"rowCount\":\"\","
-            + "\"items\":[{\"code\":\"\",\"name\":\"\",\"qty\":\"\",\"price\":\"\",\"times\":\"\",\"amount\":\"\"}]}]}"
+            + "\"items\":[{\"code\":\"\",\"name\":\"\",\"qty\":\"\",\"price\":\"\",\"times\":\"\",\"amount\":\"\",\"subOrder\":\"\"}]}]}"
             + " orderCount = how many order blocks you see; one element per block, top to bottom."
             + " One block carries one order number, so the same number never comes back twice: the"
             + " articles of a block all go into that block's items."
             + " rowCount = how many article rows that block prints (six colours = 6), and items has"
             + " one element per printed row, in the order the page prints them (the first item is the"
             + " top row of the block)."
-            + " platform = 淘宝 / 天猫 / 1688 (the orange 1688 and 采购订单 columns mean 1688, never"
-            + " 淘宝). shop without the platform word."
+            + " platform = 淘宝 / 天猫 / 1688 / 京东 (the orange 1688 and 采购订单 columns mean 1688,"
+            + " never 淘宝; 京东's 订单编号 / 店铺 / 订单状态 header means 京东). shop without the"
+            + " platform word, empty when the block prints no store (a 京东 self run item says only 京东)."
+            + " paidTotal is the red ¥ amount beside the goods, never the 订单金额 in a 京东 header;"
+            + " 子单号 rows of a 拆分为以下订单 block are its parcels, never orders: its items are the goods"
+            + " under them, subOrders lists their numbers and each item's subOrder says which one."
             + " paidTotal = 实付款 (or 合计). freight = the shipping money (含运费 / 运费)."
             + " discount = the red packet / coupon / 满减 taken off the order, 0 when none."
             + " refunded = Y only when it says 退款成功 / 已退款 / 退款中 / 退货退款 (never for 退货宝 /"
             + " 7天无理由退货 - that is a shop policy). closed = Y when the badge says 交易关闭 /"
-            + " 已取消 / 交易失败, else N; a closed order is not a refund, so its refunded is N."
+            + " 已取消 / 交易失败, else N (a 京东 已完成 / 已付款 / 待收货 is N); a closed order is not"
+            + " a refund, so its refunded is N."
             + " items = one element per article,"
             + " never two products in one element: their amounts add up to paidTotal minus freight;"
             + " rows that print the same title are still one element each, with the colour in code;"
@@ -506,6 +544,8 @@ public final class OirScan {
         int stripTop = OirShots.stripStartOf(shotBoxes);
         long picturesDone = System.currentTimeMillis();
         int[] nextShot = new int[] {1};
+        // which picture already has an id: the same picture is filed once, however many reads hand it over
+        Map<Integer, String> filed = new java.util.HashMap<>();
         // the pictures a slice printed beside its rows, kept for the warning written after the rows are
         // tidied: written earlier it counts rows that are dropped again and tells the person the page
         // printed sixteen articles where it printed fifteen (Step 193)
@@ -558,7 +598,7 @@ public final class OirScan {
                 one.shutdownNow();
             }
             handPicturesOver(shotBoxes, shotThumbs,
-                    new int[] {0, shotsHeight(shotBoxes)}, orders, request, scanId, nextShot, picturesOf);
+                    new int[] {0, shotsHeight(shotBoxes)}, orders, request, scanId, nextShot, filed, picturesOf);
         } else {
             // the slices are read side by side: four small calls in parallel take about as long as
             // one, while reading them one after the other made a five order page wait minutes
@@ -665,7 +705,7 @@ public final class OirScan {
                     // from them, one each when the counts agree
                     int[] range = sliced.ranges.get(at);
                     handPicturesOver(shotBoxes, shotThumbs, range, read.orders, request, scanId,
-                            nextShot, picturesOf);
+                            nextShot, filed, picturesOf);
                 }
             } finally {
                 // a slice whose call is still hanging is cancelled here, not left running: the page
@@ -931,11 +971,12 @@ public final class OirScan {
      * @param request the request, for the delegator
      * @param scanId the id of this scan, the pictures are filed under it
      * @param nextShot how many pictures have been filed so far, one number in an array
+     * @param filed which picture already has an id
      * @param picturesOf receives how many pictures the slice printed, for the warning written later
      */
     private static void handPicturesOver(List<int[]> boxes, List<byte[]> thumbs, int[] range,
             List<Map<String, String>> orders, HttpServletRequest request, String scanId, int[] nextShot,
-            java.util.Map<Map<String, String>, Integer> picturesOf) {
+            Map<Integer, String> filed, java.util.Map<Map<String, String>, Integer> picturesOf) {
         if (orders == null || orders.isEmpty() || boxes.isEmpty()) {
             return;
         }
@@ -958,7 +999,7 @@ public final class OirScan {
             int take = perArticle ? Math.max(1, articlesOf(java.util.Collections.singletonList(order))) : 1;
             StringBuilder ids = new StringBuilder();
             for (int k = 0; k < take && at < mine.size(); k++) {
-                String shotId = storeOne(thumbs, mine.get(at), request, scanId, nextShot);
+                String shotId = storeOne(thumbs, mine.get(at), request, scanId, nextShot, filed);
                 if (shotId == null) {
                     // no room left in the id for another picture, or nothing to store: the rest of the
                     // page keeps the whole screenshot, which is honest, instead of sharing an id
@@ -1065,15 +1106,24 @@ public final class OirScan {
     /**
      * Files one thumbnail and says under which id.
      *
+     * <p>The same picture is filed once: two reads of one block hand over the same picture, and filing
+     * it twice put the same photograph against two article rows (a 京东 拆单块 showed its motherboard
+     * twice instead of the motherboard and the paste).
+     *
      * @param thumbs the thumbnails of the page
      * @param place which picture of the page
      * @param request the request, for the delegator
      * @param scanId the id of this scan
      * @param nextShot how many pictures have been filed so far
+     * @param filed which picture already has an id, filled here
      * @return the id, {@code null} when it could not be filed
      */
     private static String storeOne(List<byte[]> thumbs, Integer place, HttpServletRequest request,
-            String scanId, int[] nextShot) {
+            String scanId, int[] nextShot, Map<Integer, String> filed) {
+        String already = filed.get(place);
+        if (already != null) {
+            return already;
+        }
         byte[] thumb = thumbs.get(place.intValue());
         if (thumb == null || thumb.length == 0) {
             return null;
@@ -1087,6 +1137,7 @@ public final class OirScan {
         if (!storeShot(request, shotId, thumb)) {
             return null;
         }
+        filed.put(place, shotId);
         nextShot[0]++;
         return shotId;
     }
@@ -2232,6 +2283,89 @@ public final class OirScan {
     }
 
     /**
+     * The bytes one call sends: a picture narrower than {@link #MIN_SLICE_WIDTH} is scaled up first.
+     *
+     * <p>A whole shop page squeezed into 768 pixels prints its order numbers and prices six to eight
+     * rows tall: a 京东 page of six orders came back as four orders with made-up numbers and amounts,
+     * while the same page widened to 1536 reads cleanly. The slices keep the rows they were cut from,
+     * so only what goes on the wire is widened; a picture that cannot be read back (an odd format) is
+     * sent as it came.
+     *
+     * @param image the picture bytes about to be sent
+     * @return the same array when nothing had to change, otherwise the widened PNG
+     */
+    public static byte[] readableImage(byte[] image) {
+        BufferedImage picture;
+        try {
+            picture = ImageIO.read(new ByteArrayInputStream(image));
+        } catch (IOException e) {
+            Debug.logError(e, "Could not read the picture to widen it", MODULE);
+            return image;
+        }
+        if (picture == null) {
+            return image;
+        }
+        BufferedImage bigger = readableSize(picture);
+        if (bigger == picture) {
+            return image;
+        }
+        byte[] scaled = pngOf(bigger);
+        return scaled != null ? scaled : image;
+    }
+
+    /**
+     * A picture narrower than {@link #MIN_SLICE_WIDTH} is scaled up before the model reads it.
+     *
+     * <p>A whole shop page squeezed into 768 pixels prints its order numbers and prices six to eight
+     * rows tall: a 京东 page of six orders came back as four orders with made-up numbers and amounts,
+     * while the same page widened to 1536 reads cleanly. Wider screenshots are returned untouched, and
+     * a slice that would grow past {@link #MAX_SCALED_PIXELS} keeps its size so the payload stays
+     * inside the service limit.
+     *
+     * @param picture the slice about to be sent
+     * @return the same picture, or a bigger copy of it
+     */
+    private static BufferedImage readableSize(BufferedImage picture) {
+        int width = picture.getWidth();
+        int height = picture.getHeight();
+        if (width <= 0 || height <= 0 || width >= MIN_SLICE_WIDTH) {
+            return picture;
+        }
+        int factor = Math.min(4, Math.max(2, (MIN_SLICE_WIDTH + width - 1) / width));
+        if ((long) width * height * factor * factor > MAX_SCALED_PIXELS) {
+            return picture;
+        }
+        BufferedImage bigger = new BufferedImage(width * factor, height * factor,
+                BufferedImage.TYPE_INT_RGB);
+        Graphics2D pen = bigger.createGraphics();
+        pen.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
+                RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+        pen.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+        pen.setColor(Color.WHITE);
+        pen.fillRect(0, 0, bigger.getWidth(), bigger.getHeight());
+        pen.drawImage(picture, 0, 0, bigger.getWidth(), bigger.getHeight(), null);
+        pen.dispose();
+        return bigger;
+    }
+
+    /**
+     * Writes a picture as PNG bytes.
+     *
+     * @param picture the picture
+     * @return the bytes, {@code null} when they cannot be written
+     */
+    private static byte[] pngOf(BufferedImage picture) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try {
+            ImageIO.write(picture, "png", out);
+        } catch (IOException e) {
+            Debug.logError(e, "Could not write the scaled screenshot", MODULE);
+            return null;
+        }
+        return out.toByteArray();
+    }
+
+    /**
      * One picture holding the top of a block and its lower rows: the header lines (order number, date,
      * shop, paid total) are printed only once, at the top of the block, so the lower half of a block
      * sent on its own would say nothing about which order it belongs to.
@@ -2914,8 +3048,10 @@ public final class OirScan {
      */
     private static String send(String endpoint, String model, String key, byte[] image, String contentType,
             String prompt, boolean plain) throws IOException {
-        String dataUrl = "data:" + contentType + ";base64,"
-                + Base64.getEncoder().encodeToString(image);
+        byte[] readable = readableImage(image);
+        String type = readable == image ? contentType : "image/png";
+        String dataUrl = "data:" + type + ";base64,"
+                + Base64.getEncoder().encodeToString(readable);
         StringBuilder body = new StringBuilder();
         body.append("{\"model\":").append(MfgBomEvents.jsonString(model))
                 // a model that thinks first needs room for the reasoning and the answer
@@ -3004,6 +3140,8 @@ public final class OirScan {
             json.append(",\"scanId\":").append(MfgBomEvents.jsonString(scanId));
         }
         if (orders != null) {
+            // one picture is printed beside each article row: never hand the page more than that
+            OirOrders.trimShots(orders);
             json.append(",\"count\":").append(orders.size()).append(",\"orders\":[");
             boolean first = true;
             for (Map<String, String> order : orders) {
