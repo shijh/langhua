@@ -112,6 +112,10 @@ public final class OirOrders {
     private static final Pattern TRADE_NOTE = Pattern.compile(
             "\\s*[\\[【(（][^\\]】)）]{0,6}(交易快照|快照)[\\]】)）]");
 
+    /** The unit a page prints its count with ({@code 5个}, {@code 20 只}, {@code 3pcs}). */
+    private static final Pattern COUNT_UNIT = Pattern.compile(
+            "\\s*(个|只|件|块|条|包|片|张|套|袋|盒|pcs|PCS|pc|PC)\\s*$");
+
     /** A pack size a shop prints behind the code, e.g. {@code 黄色（5个）}. */
     private static final Pattern PACK_SUFFIX = Pattern.compile(
             "[（(]\\s*[0-9]+\\s*[只个块件套]\\s*[）)]\\s*$");
@@ -391,6 +395,9 @@ public final class OirOrders {
                 || text.contains("京东")) {
             return "京东";
         }
+        if (lower.contains("lcsc") || text.contains("立创")) {
+            return "立创";
+        }
         if (lower.contains("taobao") || text.contains("淘宝")) {
             return "淘宝";
         }
@@ -453,7 +460,8 @@ public final class OirOrders {
         // how many article rows the block prints: six colours of one board are six rows that look
         // the same, and a model that merges them into one item still adds up to what was paid
         fields.put("rowCount", jsonStringField(text, "rowCount"));
-        String lines = itemsIn(text);
+        int[] priced = new int[1];
+        String lines = itemsIn(text, priced);
         if (lines == null) {
             lines = jsonStringField(text, "lines");
         }
@@ -461,6 +469,12 @@ public final class OirOrders {
             return null;
         }
         fields.put("lines", lines.trim());
+        if (priced[0] > 0) {
+            // the money of these rows is a printed price times a printed count, so the page's own
+            // arithmetic: a block whose goods come to more than it was paid is a block with a 优惠券
+            // taken off it, and its rows are not to be trimmed down to the money paid (Step 329)
+            fields.put("pricedRows", String.valueOf(priced[0]));
+        }
         // which parcel each row came from, one place per row: the expanded rows show it beside the
         // article, so a person can tell which box a part belongs to (京东 拆单)
         String lineSubOrders = lineSubOrdersOf(text);
@@ -555,6 +569,18 @@ public final class OirOrders {
      * @return the rows, or {@code null} when the order carries no {@code items} array
      */
     private static String itemsIn(String text) {
+        return itemsIn(text, null);
+    }
+
+    /**
+     * The same rows, counting the ones whose money the page prints as a price and a count.
+     *
+     * @param text the JSON of one order
+     * @param priced one-element array that receives how many rows carry both a price and an x count,
+     *        {@code null} when the caller does not care
+     * @return the rows, or {@code null} when the order carries no {@code items} array
+     */
+    private static String itemsIn(String text, int[] priced) {
         int at = text.indexOf("\"items\"");
         if (at < 0) {
             return null;
@@ -587,6 +613,9 @@ public final class OirOrders {
                     jsonStringField(item, "times"));
             if (money != null) {
                 amount = money;
+                if (priced != null) {
+                    priced[0]++;
+                }
             }
             code = valueOfSpecLine(code);
             if ((code == null || code.trim().isEmpty()) && name != null && !name.trim().isEmpty()) {
@@ -613,7 +642,8 @@ public final class OirOrders {
      * carries its own price and its own count, and the product is worked out here.
      *
      * @param priceText the price printed beside the row, {@code ¥} and blanks allowed
-     * @param timesText the number printed after {@code x}
+     * @param timesText the number printed after {@code x}, or the count a page prints beside the price
+     *        with its unit ({@code 5个})
      * @return the money of the row as text, {@code null} when the answer did not give both
      */
     public static String moneyOfPriceAndTimes(String priceText, String timesText) {
@@ -630,6 +660,8 @@ public final class OirOrders {
         if (x >= 0) {
             times = times.substring(x + 1).trim();
         }
+        // a 立创 row prints 数量 as 5个 instead of x5, and the model answers the page's own words
+        times = COUNT_UNIT.matcher(times).replaceAll("").trim();
         double money = toDouble(price, -1.0);
         double count = toDouble(times, -1.0);
         if (money <= 0.0 || count < 1.0) {
@@ -1138,7 +1170,14 @@ public final class OirOrders {
             fields.put("discount", "0");
             discount = Double.valueOf(0.0);
         }
-        if (discount == null || discount.doubleValue() <= 0.0) {
+        // a discount the model reports that does not bring the block to what was paid is its own
+        // arithmetic, not a number the page prints (a 立创 block prints 订单金额 and nothing else):
+        // the identity paid = goods + freight - discount is the witness, so it replaces the number
+        // when it leaves a coupon the page could have given
+        boolean balances = discount != null && discount.doubleValue() > 0.0
+                && Math.abs(round2(goods + freightValue - discount.doubleValue()) - paid.doubleValue())
+                        <= slack;
+        if (discount == null || discount.doubleValue() <= 0.0 || !balances) {
             double off = round2(goods + freightValue - paid.doubleValue());
             if (off > 0.0 && off < goods && off <= goods * MAX_DISCOUNT_SHARE
                     && off <= dearestRow(rows) && !rowsMissing(fields)) {
@@ -1552,7 +1591,14 @@ public final class OirOrders {
             // reads the price of one pack as the money of the row - or invents a discount of the
             // difference to make the two add up. rowCount says the block prints one row, so nothing is
             // missing from the read: the article cost what was paid for it less the freight (Step 132)
-            if (kept.size() == 1 && (int) toDouble(order.get("rowCount"), 0.0) == 1) {
+            //
+            // unless the row's money is a printed price times a printed count: then it is the page's own
+            // arithmetic, and a 立创 block prints its goods above what it was paid - 订单金额 holds the
+            // freight and a 优惠券 came off it, so ¥6.13 x5 is 30.65 of goods against 29.65 paid with
+            // 9.00 of freight. Trimming that row to 20.65 books the coupon as if the parts were cheaper
+            // (Step 329)
+            if (kept.size() == 1 && printed == 1
+                    && (int) toDouble(order.get("pricedRows"), 0.0) < kept.size()) {
                 double money = round2(paid.doubleValue() - freightValue);
                 if (money > 0.0 && !addsUp(kept, money)) {
                     String[] row = kept.get(0);
@@ -2144,6 +2190,82 @@ public final class OirOrders {
     }
 
     /**
+     * Folds the reads of one block that two overlapping slices both reported, when the page prints no
+     * order button to count them by.
+     *
+     * <p>{@link #foldExtraReads} needs the number of blocks the picture shows, and a 立创 page prints
+     * no orange 购买 button: the count it gets is not the number of orders, so one block seen by two
+     * slices stood on two rows of the checklist with only a person to tell which one to drop. Two rows
+     * that carry the same order number <em>and</em> exactly the same articles are one block - a page
+     * never prints one number on two blocks - so they are joined here, and the money the join keeps is
+     * the reading whose rows come closest to what it says was paid (Step 329).
+     *
+     * <p>Rows with the same number and different articles are left alone: there a number was misread
+     * onto a real second order, and dropping one of them would lose it. The articles of two reads of
+     * one block are not written the same way though - one read keeps the spec line of the code
+     * ({@code ATECC608B-SSHDA-T / SOIC-8}) and the other drops it, and a read of the overlap may carry
+     * the number of the block under it - so the same number of rows coming to the same money is one
+     * block as well. Told apart or not, the day has to agree or be missing on one of them: two real
+     * orders of the same part at the same price are exactly that, and their own days are what tells
+     * them apart.
+     *
+     * @param orders the orders of the page
+     * @return them with the second read of a block joined into the first
+     */
+    public static List<Map<String, String>> foldTheSameNumber(List<Map<String, String>> orders) {
+        if (orders == null || orders.size() < 2) {
+            return orders;
+        }
+        List<Map<String, String>> out = new ArrayList<>();
+        for (Map<String, String> order : orders) {
+            String number = order.get("orderNo") == null ? "" : order.get("orderNo").trim();
+            int same = -1;
+            for (int i = 0; i < out.size(); i++) {
+                String kept = out.get(i).get("orderNo") == null ? "" : out.get(i).get("orderNo").trim();
+                if (number.isEmpty() || !number.equals(kept)) {
+                    continue;
+                }
+                if ((sameArticles(out.get(i), order) || sameGoods(out.get(i), order))
+                        && sameDay(out.get(i), order)) {
+                    same = i;
+                    break;
+                }
+            }
+            if (same < 0) {
+                out.add(order);
+            } else {
+                out.set(same, joinReads(out.get(same), order));
+            }
+        }
+        return out;
+    }
+
+    /**
+     * @param first one read of a block
+     * @param second another
+     * @return {@code true} when both print as many rows and those rows come to the same money
+     */
+    private static boolean sameGoods(Map<String, String> first, Map<String, String> second) {
+        List<String[]> rows = parseOrderArticleLines(first.get("lines"));
+        List<String[]> otherRows = parseOrderArticleLines(second.get("lines"));
+        if (rows.isEmpty() || rows.size() != otherRows.size()) {
+            return false;
+        }
+        return Math.abs(sumOfRows(rows) - sumOfRows(otherRows)) <= MONEY_TOLERANCE;
+    }
+
+    /**
+     * @param first one read of a block
+     * @param second another
+     * @return {@code true} when neither read printed a day or both printed the same one
+     */
+    private static boolean sameDay(Map<String, String> first, Map<String, String> second) {
+        String one = first.get("orderDate") == null ? "" : first.get("orderDate").trim();
+        String other = second.get("orderDate") == null ? "" : second.get("orderDate").trim();
+        return one.isEmpty() || other.isEmpty() || one.equals(other);
+    }
+
+    /**
      * One order out of the whole-block read and the two halves it was read in again.
      *
      * <p>A block of fifteen packs of capacitors came back with fourteen rows, and naming the count did
@@ -2304,7 +2426,7 @@ public final class OirOrders {
         if (second.get("shop") != null && String.valueOf(joined.get("shop")).trim().isEmpty()) {
             joined.put("shop", second.get("shop"));
         }
-        String why = "单号相同的两行已合成一张（图上的块数比读出的单数少），请对着截图核对";
+        String why = "单号相同的两行已合成一张，请对着截图核对";
         String already = first.get("note");
         joined.put("note", already == null || already.trim().isEmpty() ? why : already + "；" + why);
         return joined;

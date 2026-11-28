@@ -321,7 +321,8 @@ public final class OirScan {
     public static final String HEADER_PROMPT = "Read only the header line of every order block in this"
             + " picture (the line with 订单号 / 下单时间 / 店铺名称 above the articles; on a 1688"
             + " purchase page the same line reads 订单号 / 采购时间 / 店铺名称 or 供应商; on a 京东 page"
-            + " it reads 订单编号 / 下单时间 / 店铺) and answer with"
+            + " it reads 订单编号 / 下单时间 / 店铺; on a 立创 page it reads"
+            + " 2026-10-07 09:32:46 订单编号：SO<digits> and prints no shop) and answer with"
             + " one JSON object only, no prose:"
             + " {\"blocks\":[{\"orderNo\":\"\",\"orderDate\":\"yyyy-MM-dd\",\"shop\":\"\"}]}"
             + " One element per block, top to bottom, in the order the blocks are printed. orderNo is the"
@@ -336,7 +337,7 @@ public final class OirScan {
      * model deliberate (the shop name with or without 天猫, the struck through price), and a thinking
      * model that deliberates spends its whole output budget on the reasoning and answers nothing.
      */
-    public static final String PROMPT = "Read this screenshot of shop orders (淘宝 / 天猫 / 1688 / 京东) and answer with one"
+    public static final String PROMPT = "Read this screenshot of shop orders (淘宝 / 天猫 / 1688 / 京东 / 立创商城) and answer with one"
             + " JSON object only, no prose, no explanation:"
             + " {\"orderCount\":\"1\",\"orders\":[{\"orderNo\":\"\",\"shop\":\"\",\"platform\":\"\","
             + "\"subOrders\":\"\",\"orderDate\":\"\",\"paidTotal\":\"\",\"freight\":\"\",\"discount\":\"\","
@@ -354,8 +355,8 @@ public final class OirScan {
             + " for it). shop is the shop name only, without the platform word - on a 京东 page the"
             + " store printed after 店铺, and empty when the block prints no store at all (a self run"
             + " item only says 京东, which is the platform, not a store)."
-            + " platform is which shop platform the page belongs to: 淘宝, 天猫, 1688 or 京东, empty when"
-            + " nothing says."
+            + " platform is which shop platform the page belongs to: 淘宝, 天猫, 1688, 京东 or 立创,"
+            + " empty when nothing says."
             + " A page whose header carries the orange 1688 and whose columns read 采购订单 / 货号 /"
             + " 已付款金额 is 1688, never 淘宝, however much the seller looks like a shop: a purchase"
             + " page and a retail page print the same fields, so the platform is the label the page"
@@ -364,6 +365,14 @@ public final class OirScan {
             + " such a block prints 订单号：<digits> followed by the store name on that line, and its"
             + " money is the red ¥ amount printed beside the goods - a 京东 block may also print"
             + " 订单金额 in its header, and paidTotal is never that one."
+            + " A page whose header carries 立创商城 (member.szlcsc.com) and whose rows print 编号：C<digits>"
+            + " is 立创, never 淘宝: its block prints 订单金额：¥M（含运费 ¥F） as the money paid, so"
+            + " paidTotal is the 订单金额 and freight is the 含运费 money (0 when it reads 含运费 ¥0),"
+            + " while the red ¥ amount beside each row is that row's goods (单价 × 数量: ¥6.13 beside 5个"
+            + " is 30.65, so price is 6.13 and times is 5, and neither the 单价 nor a printed 货款 is the"
+            + " money of the whole block); the money taken"
+            + " off the order is the goods of the whole block plus the freight minus the 订单金额, 0 when"
+            + " the three agree."
             + " A 京东 order that says 拆分为以下订单 prints 子单号：<digits> rows under it: those rows are"
             + " the parcels of the order above, not orders of their own - an orderNo is never a 子单号,"
             + " and the block's items are the goods printed under its 子单号 rows, one element per printed"
@@ -394,8 +403,9 @@ public final class OirScan {
             + " as 一件100只 / （50只） / 100只装 / 1件=100个. qty = the number after x times that"
             + " pack size, so x1 with 一件100只 is 100, x4 with (50只) is 200 and an article with no"
             + " pack size is the number after x itself; amount is that row's money: for a block with one"
-            + " article it is paidTotal minus freight,"
-            + " for a block with two or more articles it is the printed row price times the number of"
+            + " article it is paidTotal minus freight (except on a 立创 block, whose one row prints its own"
+            + " red ¥ money - 单价 × 数量 - because 立创 prints 订单金额（含运费）and takes its 优惠券 off the"
+            + " goods), for a block with two or more articles it is the printed row price times the number of"
             + " packs after x (1.20 with x2 is 2.40), never the price of a single piece nor the price of"
             + " one pack: the pack size only changes the quantity, so ¥2.00 with x2 is 4.00 however many"
             + " pieces one pack holds. Whenever the number after x is larger than 1 the money of that row is"
@@ -439,7 +449,7 @@ public final class OirScan {
      * every rule it is given; with the long prompt a picture of three orders sometimes ended with the
      * output budget spent on the reasoning and a truncated (or empty) answer.
      */
-    public static final String SHORT_PROMPT = "Read the shop orders (淘宝 / 天猫 / 1688 / 京东) in this"
+    public static final String SHORT_PROMPT = "Read the shop orders (淘宝 / 天猫 / 1688 / 京东 / 立创商城) in this"
             + " picture. Answer with one JSON object only, no prose:"
             + " {\"orderCount\":\"1\",\"orders\":[{\"orderNo\":\"\",\"shop\":\"\",\"platform\":\"\","
             + "\"subOrders\":\"\",\"orderDate\":\"\",\"paidTotal\":\"\",\"freight\":\"\",\"discount\":\"\","
@@ -451,10 +461,13 @@ public final class OirScan {
             + " rowCount = how many article rows that block prints (six colours = 6), and items has"
             + " one element per printed row, in the order the page prints them (the first item is the"
             + " top row of the block)."
-            + " platform = 淘宝 / 天猫 / 1688 / 京东 (the orange 1688 and 采购订单 columns mean 1688,"
-            + " never 淘宝; 京东's 订单编号 / 店铺 / 订单状态 header means 京东). shop without the"
+            + " platform = 淘宝 / 天猫 / 1688 / 京东 / 立创 (the orange 1688 and 采购订单 columns mean 1688,"
+            + " never 淘宝; 京东's 订单编号 / 店铺 / 订单状态 header means 京东; 立创's 编号：C<digits>"
+            + " rows and 订单金额（含运费）mean 立创). shop without the"
             + " platform word, empty when the block prints no store (a 京东 self run item says only 京东)."
             + " paidTotal is the red ¥ amount beside the goods, never the 订单金额 in a 京东 header;"
+            + " a 立创 block's paidTotal is its 订单金额 and its freight is the 含运费 money, while the"
+            + " red ¥ money of its row is the goods (单价 × 数量) and is the row's amount;"
             + " 子单号 rows of a 拆分为以下订单 block are its parcels, never orders: its items are the goods"
             + " under them, subOrders lists their numbers and each item's subOrder says which one."
             + " paidTotal = 实付款 (or 合计). freight = the shipping money (含运费 / 运费)."
@@ -464,7 +477,8 @@ public final class OirScan {
             + " 已取消 / 交易失败, else N (a 京东 已完成 / 已付款 / 待收货 is N); a closed order is not"
             + " a refund, so its refunded is N."
             + " items = one element per article,"
-            + " never two products in one element: their amounts add up to paidTotal minus freight;"
+            + " never two products in one element: their amounts add up to paidTotal minus freight (a 立创"
+            + " row prints its own red ¥ money, and the 优惠 makes up the difference);"
             + " rows that print the same title are still one element each, with the colour in code;"
             + " code = the short model, or the value the grey spec line starts with (2K), never the title,"
             + " never the whole spec line; when the line opens with a package size (0603 / 0805) the code"
@@ -474,7 +488,8 @@ public final class OirScan {
             + " title"
             + " (一件100只 → x1 is 100, (50只) → x4 is 200, 带扣（5个） → x1 is 5, 测试板 5只 → x3 is 15); a set"
             + " sold as one article (套装 / 组合 / 套餐 in the brackets) is qty = the number after x"
-            + " itself, so （4块组合套装） with x1 is 1; price = the money printed beside that row without the"
+            + " itself, so （4块组合套装） with x1 is 1; a 立创 row prints 数量 as 5个 with no x: price is"
+            + " its 单价 (6.13), times is that count (5) and amount is 30.65; price = the money printed beside that row without the"
             + " ¥, times = the number printed after x, amount = price times times (¥13.68 with x2 is 27.36,"
             + " and x larger than 1 always means more money than the price beside it); a block with one"
             + " article whose page prints 实付款 has amount = paidTotal minus freight. Never bend"
@@ -753,6 +768,16 @@ public final class OirScan {
         if (orders.size() != read) {
             Debug.logInfo("The reads of one order number were folded: " + read + " -> " + orders.size(),
                     MODULE);
+        }
+        // a page never prints one order number on two blocks: two rows that carry the same number with
+        // the same articles (or the same money and day) are one block read twice by two overlapping
+        // slices - a 立创 page prints no orange button, so the block count cannot say which it is
+        // (Step 329)
+        read = orders.size();
+        orders = OirOrders.foldTheSameNumber(orders);
+        if (orders.size() != read) {
+            Debug.logInfo("The same order number was read twice by two slices: " + read + " -> "
+                    + orders.size(), MODULE);
         }
         // every order that was read twice keeps both numbers up to here: the one that has the length this
         // page prints at wins, two of the same length are left as the first read had them and the row
@@ -2186,11 +2211,18 @@ public final class OirScan {
      */
     public static int sliceTargetOf(BufferedImage image) {
         int block = blockHeightOf(image);
-        if (block <= 0) {
-            return SLICE_HEIGHT;
+        int target = SLICE_HEIGHT;
+        if (block > 0) {
+            target = Math.max(MIN_SLICE_HEIGHT, Math.min(MAX_SLICE_HEIGHT, 2 * block));
         }
-        int target = 2 * block;
-        return Math.max(MIN_SLICE_HEIGHT, Math.min(MAX_SLICE_HEIGHT, target));
+        // and a slice is never much wider than it is tall: the model sees it scaled down to its own
+        // width, so a 3604 pixel page cut 900 rows tall leaves every digit a couple of pixels high and
+        // the amounts come back made up (a 立创 page of two orders was read as three, with 6.13 of
+        // goods once and 30.65 another time). Two pixels of width for one of height is what the
+        // narrow pages have always had
+        int readable = Math.max(MIN_SLICE_HEIGHT,
+                Math.min(MAX_SLICE_HEIGHT, Math.round(image.getWidth() / 2.0f)));
+        return Math.max(target, readable);
     }
 
     /**

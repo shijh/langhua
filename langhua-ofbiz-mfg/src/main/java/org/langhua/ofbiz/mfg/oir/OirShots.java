@@ -129,16 +129,25 @@ public final class OirShots {
     static final int INK = 225;
 
     /** The smallest side a picture can have on a page the column detector cannot read. */
-    static final int MIN_SQUARE_SIDE = 80;
+    static final int MIN_SQUARE_SIDE = 40;
 
     /** The largest side such a picture can have: bigger things are banners or blocks of words. */
     static final int MAX_SQUARE_SIDE = 700;
+
+    /** How far a block of ink may be from being square: a chip printed at 126 by 55 still counts. */
+    static final int MAX_ASPECT = 3;
 
     /** How many rows a picture may skip before the two parts are two pictures. */
     static final int SQUARE_ROW_GAP = 3;
 
     /** The narrowest run of ink that can still be part of a picture. */
     static final int MIN_INK_RUN = 40;
+
+    /** How far the left edge of two pictures of one column may differ. */
+    static final int TWIN_LEFT_TOLERANCE = 8;
+
+    /** How far the width of two pictures of one column may differ. */
+    static final int TWIN_WIDTH_TOLERANCE = 10;
 
     /** How many blank columns may sit inside one picture when it is cut by ink. */
     static final int INK_GAP = 6;
@@ -255,8 +264,17 @@ public final class OirShots {
         for (int[] blob : done) {
             int w = blob[1] - blob[0] + 1;
             int h = blob[3] - blob[2] + 1;
-            if (w < MIN_SQUARE_SIDE || h < MIN_SQUARE_SIDE || w > MAX_SQUARE_SIDE
-                    || h > MAX_SQUARE_SIDE || w > h * 2 || h > w * 2) {
+            // a block that runs into the last column read is cut by the search, so its width says
+            // nothing - the pale band an order prints its number in spans the whole page and was taken
+            // for a picture this way
+            if (blob[1] >= xTo - 1 || w < MIN_SQUARE_SIDE || h < MIN_SQUARE_SIDE || w > MAX_SQUARE_SIDE
+                    || h > MAX_SQUARE_SIDE || w > h * MAX_ASPECT || h > w * MAX_ASPECT) {
+                continue;
+            }
+            // a page prints its pictures in a column, one under the other: a lone block of ink of this
+            // size is a line of words (a 立创 page prints two small chips, and their neighbours are the
+            // header texts), so only a block that has a twin at the same left edge counts
+            if (twinOf(blob, done) == null) {
                 continue;
             }
             int side = Math.max(w, h);
@@ -264,10 +282,44 @@ public final class OirShots {
             int y0 = Math.max(0, (blob[2] + blob[3]) / 2 - side / 2);
             boxes.add(new int[] {x0, y0, Math.min(width, x0 + side), Math.min(height, y0 + side)});
         }
+        boxes.sort((one, other) -> Integer.compare(one[1], other[1]));
         // one picture on a page says nothing about a layout, and a box guessed from it crops the wrong
         // thing: the receipt keeps the whole screenshot instead (the same rule the column detector
         // follows)
         return boxes.size() < 2 ? new ArrayList<int[]>() : boxes;
+    }
+
+    /**
+     * The other picture of the same column: a block of ink with the same left edge and the same width
+     * as this one.
+     *
+     * <p>A page prints the pictures of a column at one size, so their left edges and their widths
+     * agree to the pixel. A button, a tab or a line of words that happens to be about as wide as a
+     * picture does not: the 立创 page prints a blue 合并支付 button of 145 by 55 right beside two chips
+     * of 126 by 55, and a loose match took the button for a picture.
+     *
+     * @param blob the block of ink looked at
+     * @param blobs every block of ink of the page
+     * @return the twin, {@code null} when this block stands alone
+     */
+    private static int[] twinOf(int[] blob, List<int[]> blobs) {
+        int width = blob[1] - blob[0] + 1;
+        for (int[] other : blobs) {
+            if (other == blob) {
+                continue;
+            }
+            // pictures of one column are printed one under the other; a tab and its label, or a
+            // heading and the words under it, sit on the same rows, so they are not twins
+            if (blob[2] <= other[3] && other[2] <= blob[3]) {
+                continue;
+            }
+            int otherWidth = other[1] - other[0] + 1;
+            if (Math.abs(other[0] - blob[0]) <= TWIN_LEFT_TOLERANCE
+                    && Math.abs(otherWidth - width) <= TWIN_WIDTH_TOLERANCE) {
+                return other;
+            }
+        }
+        return null;
     }
 
     /**

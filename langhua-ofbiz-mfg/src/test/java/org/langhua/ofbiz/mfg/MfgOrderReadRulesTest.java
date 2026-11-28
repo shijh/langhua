@@ -365,6 +365,44 @@ public class MfgOrderReadRulesTest {
         assertEquals(0, OirShots.boxesOf(shopPage(1, java.awt.Color.BLUE)).size());
     }
 
+    /**
+     * A 立创 order page: pale photographs of small chips on white cards, so the column detector finds
+     * nothing colourful to line up, and a blue 合并支付 button about as wide as a chip sitting beside a
+     * line of words. The button was taken for a picture until the twins of a picture had to agree on
+     * their left edge and their width to the pixel.
+     *
+     * @return the picture
+     */
+    private static BufferedImage chipPage() {
+        BufferedImage image = new BufferedImage(1400, 900, BufferedImage.TYPE_INT_RGB);
+        java.awt.Graphics2D pen = image.createGraphics();
+        pen.setColor(java.awt.Color.WHITE);
+        pen.fillRect(0, 0, image.getWidth(), image.getHeight());
+        // grey and not colourful: the chips are photographs, not badges
+        pen.setColor(new java.awt.Color(128, 128, 128));
+        pen.fillRect(40, 100, 126, 55);
+        pen.fillRect(40, 300, 126, 55);
+        pen.setColor(new java.awt.Color(0, 110, 220));
+        pen.fillRect(900, 520, 145, 55);
+        // the words of the row the button stands in, a few pixels right of it
+        pen.setColor(new java.awt.Color(90, 90, 90));
+        pen.fillRect(920, 610, 142, 31);
+        pen.dispose();
+        return image;
+    }
+
+    @Test
+    public void keepsAButtonOutOfThePicturesOfAChipPage() {
+        List<int[]> boxes = OirShots.boxesOf(chipPage());
+        assertEquals(2, boxes.size());
+        for (int[] box : boxes) {
+            // both boxes cut out one chip and nothing of the button
+            assertTrue("the box does not start at the chips: " + box[0], box[0] <= 40);
+            assertTrue("the box reaches into the button: " + box[2], box[2] <= 40 + 126);
+        }
+        assertTrue(boxes.get(0)[1] < boxes.get(1)[1]);
+    }
+
     @Test
     public void keepsTheParcelOfEveryArticleRow() {
         // the expanded rows show which parcel each article came from: the answer carries it per item
@@ -816,6 +854,10 @@ public class MfgOrderReadRulesTest {
         assertEquals("", OirOrders.platformOf(null));
         assertEquals("", OirOrders.platformOf("  "));
         assertEquals("京东", OirOrders.platformOf(" 京东 "));
+        // 立创商城: member.szlcsc.com, 编号：C1518769 rows
+        assertEquals("立创", OirOrders.platformOf("立创商城"));
+        assertEquals("立创", OirOrders.platformOf("lcsc"));
+        assertEquals("立创", OirOrders.platformOf("member.szlcsc.com"));
     }
 
     @Test
@@ -1240,6 +1282,15 @@ public class MfgOrderReadRulesTest {
         empty.dispose();
         assertEquals(0, OirScan.blockHeightOf(blank));
         assertEquals(OirScan.SLICE_HEIGHT, OirScan.sliceTargetOf(blank));
+        // a wide page is cut taller than 900 rows: the model reads a slice scaled down to its own
+        // width, and 3604 by 900 comes back with every digit a couple of pixels high - a 立创 page of
+        // two orders was read as three with made-up amounts
+        BufferedImage wide = new BufferedImage(3600, 700, BufferedImage.TYPE_INT_RGB);
+        java.awt.Graphics2D flat = wide.createGraphics();
+        flat.setColor(java.awt.Color.WHITE);
+        flat.fillRect(0, 0, 3600, 700);
+        flat.dispose();
+        assertEquals(OirScan.SLICE_HEIGHT * 2, OirScan.sliceTargetOf(wide));
     }
 
     @Test
@@ -1774,6 +1825,91 @@ public class MfgOrderReadRulesTest {
         OirOrders.tidyOrder(withFreight);
         assertEquals("7.00", withFreight.get("lines").split("\n")[0].split("\t")[3]);
         assertNull(OirOrders.checkOrderTotals(withFreight));
+    }
+
+    @Test
+    public void readsTheCountOfA立创RowThatPrintsNoX() {
+        // 立创 prints 单价 ¥6.13 and 数量 5个, with no x anywhere: the count is the number the page
+        // prints beside the price, and the money of the row is the product (Step 329)
+        assertEquals("30.65", OirOrders.moneyOfPriceAndTimes("¥6.13", "5个"));
+        assertEquals("30.65", OirOrders.moneyOfPriceAndTimes("6.13", "5 个"));
+        assertEquals("6.13", OirOrders.moneyOfPriceAndTimes("¥6.13", "1个"));
+        assertEquals("27.36", OirOrders.moneyOfPriceAndTimes("¥13.68", "x2"));
+        assertNull(OirOrders.moneyOfPriceAndTimes("¥6.13", ""));
+        assertNull(OirOrders.moneyOfPriceAndTimes("¥6.13", null));
+    }
+
+    @Test
+    public void keepsTheGoodsOfA立创BlockThatPaidWithACoupon() {        // 立创 prints 单价 ¥6.13 and 数量 5个, so the row is 30.65 of goods, and 订单金额 ¥29.65
+        // （含运费 ¥9）is what was paid: a 10.00 coupon came off, which the page does not print. Trimming
+        // the row down to 29.65 - 9.00 booked the parts at 20.65 and lost the coupon (Step 329)
+        Map<String, String> order = oneOrder("{\"orderNo\":\"SO2610076383\",\"platform\":\"立创\","
+                + "\"paidTotal\":\"29.65\",\"freight\":\"9.00\",\"rowCount\":\"1\","
+                + "\"items\":[{\"code\":\"ATECC608B-SSHDA-T\",\"name\":\"安全验证/加密芯片\","
+                + "\"qty\":\"5\",\"price\":\"6.13\",\"times\":\"5\",\"amount\":\"20.65\"}]}");
+        OirOrders.tidyOrder(order);
+        assertEquals("30.65", order.get("lines").split("\n")[0].split("\t")[3]);
+        // and the money the page did not print is worked out as the coupon instead of a warning
+        assertNull(OirOrders.checkOrderTotals(order));
+        assertEquals("10.00", order.get("discount"));
+        assertEquals("29.65", order.get("paidTotal"));
+    }
+
+    @Test
+    public void foldsTheSameOrderNumberTwoSlicesBothRead() {
+        // a 立创 page prints no orange button, so the blocks cannot be counted and the same block shown
+        // by two overlapping slices came back twice - the second read had even taken the freight and
+        // the paid total of the block above it
+        List<Map<String, String>> orders = OirOrders.orderListFrom("{\"orders\":["
+                + "{\"orderNo\":\"SO2609239220\",\"paidTotal\":\"30.65\",\"freight\":\"0.00\","
+                + "\"items\":[{\"code\":\"C1518769\",\"name\":\"安全验证/加密芯片\",\"qty\":\"5\","
+                + "\"amount\":\"30.65\"}]},"
+                + "{\"orderNo\":\"SO2609239220\",\"paidTotal\":\"29.65\",\"freight\":\"9.00\","
+                + "\"items\":[{\"code\":\"C1518769\",\"name\":\"安全验证/加密芯片\",\"qty\":\"5\","
+                + "\"amount\":\"30.65\"}]}]}");
+        List<Map<String, String>> folded = OirOrders.foldTheSameNumber(orders);
+        assertEquals(1, folded.size());
+        // the reading whose rows come to what it says was paid is the one kept
+        assertEquals("30.65", folded.get(0).get("paidTotal"));
+        assertEquals("0.00", folded.get(0).get("freight"));
+        // the two reads write the code of one row differently (with and without the spec line), and
+        // the rows still come to the same money: one block
+        List<Map<String, String>> spelled = OirOrders.orderListFrom("{\"orders\":["
+                + "{\"orderNo\":\"SO2609239220\",\"paidTotal\":\"30.65\","
+                + "\"items\":[{\"code\":\"ATECC608B-SSHDA-T\",\"name\":\"芯片\",\"qty\":\"5\","
+                + "\"amount\":\"30.65\"}]},"
+                + "{\"orderNo\":\"SO2609239220\",\"paidTotal\":\"29.65\","
+                + "\"items\":[{\"code\":\"ATECC608B-SSHDA-T / SOIC-8\",\"name\":\"芯片\",\"qty\":\"5\","
+                + "\"amount\":\"30.65\"}]}]}");
+        assertEquals(1, OirOrders.foldTheSameNumber(spelled).size());
+        // the read of the overlap took the number of the block under it: same number, same one row of
+        // the same money, and the day is only printed on one of them
+        List<Map<String, String>> overlap = OirOrders.orderListFrom("{\"orders\":["
+                + "{\"orderNo\":\"SO2609239220\",\"orderDate\":\"2026-09-23\",\"paidTotal\":\"30.65\","
+                + "\"items\":[{\"code\":\"ATECC608B-SSHDA-T\",\"name\":\"芯片\",\"qty\":\"5\","
+                + "\"amount\":\"30.65\"}]},"
+                + "{\"orderNo\":\"SO2609239220\",\"paidTotal\":\"29.65\",\"freight\":\"9.00\","
+                + "\"items\":[{\"code\":\"ATECC608B-SSHDA-T / SOIC-8\",\"name\":\"芯片\",\"qty\":\"5\","
+                + "\"amount\":\"30.65\"}]}]}");
+        List<Map<String, String>> joined = OirOrders.foldTheSameNumber(overlap);
+        assertEquals(1, joined.size());
+        assertEquals("2026-09-23", joined.get(0).get("orderDate"));
+        assertEquals("30.65", joined.get(0).get("paidTotal"));
+        // two real orders of the same part at the same price are told apart by their own days
+        List<Map<String, String>> twoDays = OirOrders.orderListFrom("{\"orders\":["
+                + "{\"orderNo\":\"SO2609239220\",\"orderDate\":\"2026-09-23\",\"paidTotal\":\"30.65\","
+                + "\"items\":[{\"code\":\"A\",\"name\":\"a\",\"qty\":\"5\",\"amount\":\"30.65\"}]},"
+                + "{\"orderNo\":\"SO2609239220\",\"orderDate\":\"2026-10-07\",\"paidTotal\":\"30.65\","
+                + "\"items\":[{\"code\":\"A\",\"name\":\"a\",\"qty\":\"5\",\"amount\":\"30.65\"}]}]}");
+        assertEquals(2, OirOrders.foldTheSameNumber(twoDays).size());
+        // two blocks that were read with one number but print different articles are two orders: the
+        // number was misread onto a real order, and dropping either would lose it
+        List<Map<String, String>> apart = OirOrders.orderListFrom("{\"orders\":["
+                + "{\"orderNo\":\"SO2609239220\",\"paidTotal\":\"30.65\","
+                + "\"items\":[{\"code\":\"A\",\"name\":\"a\",\"qty\":\"5\",\"amount\":\"30.65\"}]},"
+                + "{\"orderNo\":\"SO2609239220\",\"paidTotal\":\"12.00\","
+                + "\"items\":[{\"code\":\"B\",\"name\":\"b\",\"qty\":\"2\",\"amount\":\"12.00\"}]}]}");
+        assertEquals(2, OirOrders.foldTheSameNumber(apart).size());
     }
 
     @Test
