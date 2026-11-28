@@ -1840,6 +1840,34 @@ public class MfgOrderReadRulesTest {
     }
 
     @Test
+    public void putsBackTheBlocksThatWereReadWithAnotherPlatform() {
+        // a 淘宝 order list of 28 blocks came back with seven of them labelled 1688: their sellers are
+        // called 深圳市…有限公司 / …商行, and a company name reads like a wholesale supplier. One page
+        // is one site, so those blocks take the site the page really is (Step 330)
+        List<Map<String, String>> orders = OirOrders.orderListFrom("{\"orders\":["
+                + "{\"orderNo\":\"1\",\"shop\":\"华炬芯城\",\"platform\":\"淘宝\",\"lines\":\"A,a,1,1.00\"},"
+                + "{\"orderNo\":\"2\",\"shop\":\"若桑食品旗舰店\",\"platform\":\"天猫\",\"lines\":\"B,b,1,2.00\"},"
+                + "{\"orderNo\":\"3\",\"shop\":\"深圳市优信电子有限公司\",\"platform\":\"1688\","
+                + "\"lines\":\"C,c,1,3.00\"},"
+                + "{\"orderNo\":\"4\",\"shop\":\"华炬芯城\",\"platform\":\"淘宝\",\"lines\":\"D,d,1,4.00\"}]}");
+        assertEquals(1, OirOrders.unifyPlatforms(orders));
+        assertEquals("淘宝", orders.get(0).get("platform"));
+        // 天猫 is the same site and keeps its own word
+        assertEquals("天猫", orders.get(1).get("platform"));
+        assertEquals("淘宝", orders.get(2).get("platform"));
+        assertTrue(orders.get(2).get("note").indexOf("原本读成 1688") >= 0);
+        // a page that is one site throughout is left alone, and so is a 淘宝/天猫 mix
+        List<Map<String, String>> pure = OirOrders.orderListFrom("{\"orders\":["
+                + "{\"orderNo\":\"1\",\"platform\":\"1688\",\"lines\":\"A,a,1,1.00\"},"
+                + "{\"orderNo\":\"2\",\"platform\":\"1688\",\"lines\":\"B,b,1,2.00\"}]}");
+        assertEquals(0, OirOrders.unifyPlatforms(pure));
+        assertEquals("1688", pure.get(0).get("platform"));
+        assertEquals(0, OirOrders.unifyPlatforms(OirOrders.orderListFrom("{\"orders\":["
+                + "{\"orderNo\":\"1\",\"platform\":\"淘宝\",\"lines\":\"A,a,1,1.00\"},"
+                + "{\"orderNo\":\"2\",\"platform\":\"天猫\",\"lines\":\"B,b,1,2.00\"}]}")));
+    }
+
+    @Test
     public void keepsTheGoodsOfA立创BlockThatPaidWithACoupon() {        // 立创 prints 单价 ¥6.13 and 数量 5个, so the row is 30.65 of goods, and 订单金额 ¥29.65
         // （含运费 ¥9）is what was paid: a 10.00 coupon came off, which the page does not print. Trimming
         // the row down to 29.65 - 9.00 booked the parts at 20.65 and lost the coupon (Step 329)

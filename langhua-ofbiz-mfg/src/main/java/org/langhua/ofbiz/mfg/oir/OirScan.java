@@ -356,11 +356,16 @@ public final class OirScan {
             + " store printed after 店铺, and empty when the block prints no store at all (a self run"
             + " item only says 京东, which is the platform, not a store)."
             + " platform is which shop platform the page belongs to: 淘宝, 天猫, 1688, 京东 or 立创,"
-            + " empty when nothing says."
+            + " empty when nothing says. It is the platform of the whole picture, not of the shop, so"
+            + " every block of one screenshot carries the same word (淘宝 and 天猫 are the one site a"
+            + " 淘宝 list mixes). A shop called 深圳市…有限公司 / …商行 / …企业店 / …科技 is a seller,"
+            + " never a platform: on a 淘宝 page (我的淘宝 / 已买到的宝贝 / the orange 淘宝 logo) such a"
+            + " block is 淘宝, never 1688."
             + " A page whose header carries the orange 1688 and whose columns read 采购订单 / 货号 /"
             + " 已付款金额 is 1688, never 淘宝, however much the seller looks like a shop: a purchase"
             + " page and a retail page print the same fields, so the platform is the label the page"
-            + " itself shows. A page whose header carries 京东 (京东的红色狗 logo / 订单中心) and whose"
+            + " itself shows - but that label is the page's, read from its header, not from the words"
+            + " of the seller. A page whose header carries 京东 (京东的红色狗 logo / 订单中心) and whose"
             + " columns read 订单编号 / 下单时间 / 店铺 / 订单状态 (已完成 / 已付款) is 京东, never 淘宝;"
             + " such a block prints 订单号：<digits> followed by the store name on that line, and its"
             + " money is the red ¥ amount printed beside the goods - a 京东 block may also print"
@@ -461,7 +466,9 @@ public final class OirScan {
             + " rowCount = how many article rows that block prints (six colours = 6), and items has"
             + " one element per printed row, in the order the page prints them (the first item is the"
             + " top row of the block)."
-            + " platform = 淘宝 / 天猫 / 1688 / 京东 / 立创 (the orange 1688 and 采购订单 columns mean 1688,"
+            + " platform = 淘宝 / 天猫 / 1688 / 京东 / 立创 (the same word for every block of the picture:"
+            + " it is the platform, not the seller - 深圳市…有限公司 / …商行 on a 淘宝 page is still 淘宝;"
+            + " the orange 1688 and 采购订单 columns mean 1688,"
             + " never 淘宝; 京东's 订单编号 / 店铺 / 订单状态 header means 京东; 立创's 编号：C<digits>"
             + " rows and 订单金额（含运费）mean 立创). shop without the"
             + " platform word, empty when the block prints no store (a 京东 self run item says only 京东)."
@@ -785,6 +792,13 @@ public final class OirScan {
         int replaced = OirOrders.settleNumbers(orders);
         if (replaced > 0) {
             Debug.logInfo("The second reading of the order numbers replaced " + replaced, MODULE);
+        }
+        // one screenshot is one shop site: a block whose platform says another site was read from the
+        // seller's name (a Taobao list of 28 orders came back with seven of them labelled 1688 because
+        // the seller is called 深圳市…有限公司) and is put back to the page's own site (Step 330)
+        int relabelled = OirOrders.unifyPlatforms(orders);
+        if (relabelled > 0) {
+            Debug.logInfo("The blocks read as another platform were put back: " + relabelled, MODULE);
         }
         String countOff = blockCountNote(blocks, orders.size());
         String shortfall = seen > orders.size()

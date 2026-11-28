@@ -671,6 +671,74 @@ public final class OirOrders {
     }
 
     /**
+     * One screenshot is one shop site: the platform of its blocks is the same word, so a block read
+     * with another site is a misread and is put back to the one the page shows.
+     *
+     * <p>A 淘宝 order list of 28 blocks came back with seven of them labelled 1688 - the ones whose
+     * seller is called 深圳市…有限公司 - because a company name reads like a wholesale supplier. The
+     * prompt now says the platform is the page's and not the seller's, and this is the net under it:
+     * 淘宝 and 天猫 are one site (a Taobao list mixes both), 1688, 京东 and 立创 are sites of their own,
+     * and when a page carries more than one site the blocks of the minority are put back - under the
+     * site's own name, because the badge of that row was not read.
+     *
+     * @param orders the orders of one screenshot
+     * @return how many blocks were put back, so the caller can say so
+     */
+    public static int unifyPlatforms(List<Map<String, String>> orders) {
+        if (orders == null || orders.size() < 2) {
+            return 0;
+        }
+        Map<String, Integer> sites = new LinkedHashMap<>();
+        for (Map<String, String> order : orders) {
+            String platform = order.get("platform") == null ? "" : order.get("platform").trim();
+            if (platform.isEmpty()) {
+                continue;
+            }
+            String site = siteOf(platform);
+            Integer seen = sites.get(site);
+            sites.put(site, Integer.valueOf(seen == null ? 1 : seen.intValue() + 1));
+        }
+        if (sites.size() < 2) {
+            return 0;
+        }
+        String site = "";
+        int most = 0;
+        for (Map.Entry<String, Integer> entry : sites.entrySet()) {
+            if (entry.getValue().intValue() > most) {
+                most = entry.getValue().intValue();
+                site = entry.getKey();
+            }
+        }
+        // the word written back is the site's own name and never 天猫: the row's own badge was not
+        // read, and handing a 旗舰店's word to a shop nobody saw a 天猫 badge on is a guess too far
+        String label = site;
+        int fixed = 0;
+        for (Map<String, String> order : orders) {
+            String platform = order.get("platform") == null ? "" : order.get("platform").trim();
+            if (platform.isEmpty() || siteOf(platform).equals(site)) {
+                continue;
+            }
+            order.put("platform", label);
+            String why = "这行原本读成 " + platform + "，整页都是 " + label + "（多半是卖家名像公司/批发），已按整页改过来";
+            String there = order.get("note");
+            order.put("note", there == null || there.trim().isEmpty() ? why : there + "；" + why);
+            fixed++;
+        }
+        return fixed;
+    }
+
+    /**
+     * @param platform the platform of one block, as the answer wrote it
+     * @return the site it belongs to: 淘宝 and 天猫 are one shop site
+     */
+    private static String siteOf(String platform) {
+        if ("淘宝".equals(platform) || "天猫".equals(platform)) {
+            return "淘宝";
+        }
+        return platform;
+    }
+
+    /**
      * Tells whether an answer gave every row of a block the same part number although the rows are
      * different articles.
      *
